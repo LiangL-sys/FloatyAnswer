@@ -141,6 +141,8 @@ private fun buildInitialProviders(
 
     val defs = mutableListOf<Pair<ProviderDef, Boolean>>()
     val addedIds = mutableSetOf<String>()
+    // 目录厂商的模型 ID 列表只映射一次，后面组装 allModels 时直接复用（目录含 1400+ 模型）
+    val catalogModelIds = HashMap<String, List<String>>()
 
     // 1. 默认自定义兼容入口置顶
     defs.add(DEFAULT_CUSTOM_PROVIDER to false)
@@ -165,13 +167,15 @@ private fun buildInitialProviders(
     // 3. 单一目录源 provider_data.json（已按常用优先级排序）
     for (entry in catalogData?.providers ?: emptyList()) {
         if (entry.id !in addedIds) {
+            val modelIds = entry.models.map { it.id }
+            catalogModelIds[entry.id] = modelIds
             defs.add(
                 ProviderDef(
                     id = entry.id,
                     name = entry.name,
                     type = mapProviderType(entry.type),
                     apiHost = entry.apiHost,
-                    availableModels = entry.models.map { it.id },
+                    availableModels = modelIds,
                     officialUrl = entry.websites?.official,
                     apiKeyUrl = entry.websites?.apiKey
                 ) to false
@@ -200,8 +204,10 @@ private fun buildInitialProviders(
         val saved = allUserConfigs[def.id] ?: ProviderStorage.UserProviderConfig()
         val storedApiKey = try { ProviderStorage.getUserApiKey(def.id) } catch (_: Exception) { "" }
         val draft = draftOverrides[def.id]
-        val catalogModels = catalogById[def.id]?.models?.map { it.id } ?: emptyList()
-        val allModels = (catalogModels + def.availableModels + saved.availableModels + saved.selectedModels).distinct()
+        val catalogModels = catalogModelIds[def.id] ?: catalogById[def.id]?.models?.map { it.id } ?: emptyList()
+        // 目录厂商的 catalogModels 与 def.availableModels 是同一份列表，不再重复拼接
+        val baseModels = if (catalogModels === def.availableModels) catalogModels else catalogModels + def.availableModels
+        val allModels = (baseModels + saved.availableModels + saved.selectedModels).distinct()
         ProviderState(
             def = def.copy(availableModels = allModels),
             apiKey = draft?.first ?: storedApiKey,
