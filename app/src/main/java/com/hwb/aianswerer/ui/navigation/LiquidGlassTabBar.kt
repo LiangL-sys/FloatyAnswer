@@ -25,13 +25,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +57,7 @@ import com.hwb.aianswerer.ui.theme.DW
 import com.hwb.aianswerer.ui.theme.LH
 import com.hwb.aianswerer.ui.theme.Th
 import com.hwb.aianswerer.ui.theme.Themed
+import com.hwb.aianswerer.ui.theme.mix
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
@@ -70,8 +69,6 @@ import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sign
@@ -96,7 +93,8 @@ internal fun LiquidGlassTabBar(
     onSelectTab: (AppTab) -> Unit,
     backdrop: Backdrop,
     modifier: Modifier = Modifier,
-    interactive: Boolean = true
+    interactive: Boolean = true,
+    swipeTransition: TabTransitionState? = null
 ) {
     val tabs = AppTab.entries
     val tabsCount = tabs.size
@@ -104,20 +102,17 @@ internal fun LiquidGlassTabBar(
     val isLightTheme = t.isLight
     val accentColor = t.p
     val containerColor = when {
-        t.isLiquidGlass && isLightTheme -> Color.White.copy(alpha = 0.56f)
-        t.isLiquidGlass -> Color(0xFF0E1A2E).copy(alpha = 0.54f)
+        t.isLiquidGlass -> t.mix(Color.White.copy(alpha = 0.56f), Color(0xFF0E1A2E).copy(alpha = 0.54f))
         isLightTheme -> Color(0xFFFAFAFA).copy(alpha = 0.62f)
         else -> Color(0xFF18181A).copy(alpha = 0.68f)
     }
     val pillIndicatorRestColor = when {
-        t.isLiquidGlass && isLightTheme -> t.p.copy(alpha = 0.13f)
-        t.isLiquidGlass -> Color.White.copy(alpha = 0.14f)
+        t.isLiquidGlass -> t.mix(t.p.copy(alpha = 0.13f), Color.White.copy(alpha = 0.14f))
         isLightTheme -> Color.Black.copy(alpha = 0.07f)
         else -> Color.White.copy(alpha = 0.12f)
     }
     val tabsBackdrop = rememberLayerBackdrop()
     val currentInteractionEnabled by rememberUpdatedState(interactive)
-    val currentOnSelectTab by rememberUpdatedState(onSelectTab)
 
     BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
         val density = LocalDensity.current
@@ -136,7 +131,10 @@ internal fun LiquidGlassTabBar(
 
         val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
         val animationScope = rememberCoroutineScope()
-        var currentIndex by remember { mutableIntStateOf(selectedIndex) }
+        val latestSelectedIndex by rememberUpdatedState(selectedIndex)
+        val latestOnSelectTab by rememberUpdatedState(onSelectTab)
+        val latestTabWidth by rememberUpdatedState(tabWidth)
+        val latestIsLtr by rememberUpdatedState(isLtr)
         val dampedDragAnimation = remember(animationScope) {
             DampedDragAnimation(
                 animationScope = animationScope,
@@ -147,35 +145,44 @@ internal fun LiquidGlassTabBar(
                 pressedScale = 78f / 56f,
                 onDragStarted = {},
                 onDragStopped = {
-                    val targetIndex = targetValue.fastRoundToInt().fastCoerceIn(0, tabsCount - 1)
-                    currentIndex = targetIndex
-                    animateToValue(targetIndex.toFloat())
+                    val targetIndex = if (currentInteractionEnabled) {
+                        targetValue.fastRoundToInt().fastCoerceIn(0, tabsCount - 1)
+                    } else {
+                        latestSelectedIndex
+                    }
+                    settleAfterDrag(targetIndex.toFloat())
+                    if (currentInteractionEnabled && targetIndex != latestSelectedIndex) {
+                        latestOnSelectTab(tabs[targetIndex])
+                    }
                     animationScope.launch {
                         offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f))
                     }
                 },
                 onDrag = { _, dragAmount ->
-                    updateValue(
-                        (targetValue + dragAmount.x / tabWidth * if (isLtr) 1f else -1f)
-                            .fastCoerceIn(0f, (tabsCount - 1).toFloat())
-                    )
-                    animationScope.launch {
-                        offsetAnimation.snapTo(offsetAnimation.value + dragAmount.x)
+                    if (currentInteractionEnabled && dragAmount.x != 0f && latestTabWidth > 0f) {
+                        val direction = if (latestIsLtr) 1f else -1f
+                        updateValue(targetValue + dragAmount.x / latestTabWidth * direction)
+                        animationScope.launch {
+                            offsetAnimation.snapTo(offsetAnimation.value + dragAmount.x)
+                        }
                     }
                 }
             )
         }
-        LaunchedEffect(selectedIndex) { currentIndex = selectedIndex }
-        LaunchedEffect(dampedDragAnimation) {
-            snapshotFlow { currentIndex }
-                .drop(1)
-                .collectLatest { index ->
-                    dampedDragAnimation.animateToValue(index.toFloat())
-                    if (currentInteractionEnabled) currentOnSelectTab(tabs[index])
+        var syncedSwipeTab by remember(dampedDragAnimation) { mutableStateOf<AppTab?>(null) }
+        LaunchedEffect(dampedDragAnimation, selectedTab, swipeTransition, interactive) {
+            val selectedBySwipe = swipeTransition?.wasSelectedBySwipe(selectedTab) == true
+            if (selectedBySwipe || !interactive) {
+                dampedDragAnimation.snapToValue(selectedIndex.toFloat())
+                syncedSwipeTab = selectedTab.takeIf { selectedBySwipe }
+                if (!interactive) {
+                    offsetAnimation.snapTo(0f)
+                    dampedDragAnimation.release()
                 }
-        }
-        LaunchedEffect(interactive, selectedIndex) {
-            if (!interactive) currentIndex = selectedIndex
+            } else {
+                syncedSwipeTab = null
+                dampedDragAnimation.animateToValue(selectedIndex.toFloat())
+            }
         }
 
         val interactiveHighlight = remember(animationScope) {
@@ -270,9 +277,17 @@ internal fun LiquidGlassTabBar(
             Modifier
                 .padding(horizontal = 4f.dp)
                 .graphicsLayer {
+                    val position = swipeTransition?.run {
+                        swipeIndicatorPosition() ?: currentTab.let { tab ->
+                            // A very short swipe can finish before the internal position is synced.
+                            if (tab != syncedSwipeTab && wasSelectedBySwipe(tab)) {
+                                tab.ordinal.toFloat()
+                            } else null
+                        }
+                    } ?: dampedDragAnimation.value
                     translationX =
-                        if (isLtr) dampedDragAnimation.value * tabWidth + panelOffset
-                        else size.width - (dampedDragAnimation.value + 1f) * tabWidth + panelOffset
+                        if (isLtr) position * tabWidth + panelOffset
+                        else size.width - (position + 1f) * tabWidth + panelOffset
                 }
                 .then(if (interactive) interactiveHighlight.gestureModifier.then(dampedDragAnimation.modifier) else Modifier)
                 .drawBackdrop(
@@ -449,3 +464,7 @@ private fun TabBarInteractivePreview() {
         TabBarStage(t, selected) { selected = it }
     }
 }
+
+
+
+

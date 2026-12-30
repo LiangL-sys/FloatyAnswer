@@ -17,15 +17,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -36,13 +36,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -52,7 +54,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import com.hwb.aianswerer.BuildConfig
 import com.hwb.aianswerer.R
 import com.hwb.aianswerer.config.AppConfig
 import com.hwb.aianswerer.config.ConfigRevision
@@ -63,23 +64,27 @@ import com.hwb.aianswerer.providers.ProviderConfigResolver
 import com.hwb.aianswerer.providers.ProviderStorage
 import com.hwb.aianswerer.providers.ProviderSyncManager
 import com.hwb.aianswerer.ui.components.BadgeTone
+import com.hwb.aianswerer.ui.components.BouncySearchInput
 import com.hwb.aianswerer.ui.components.SegmentOption
+import com.hwb.aianswerer.ui.components.dismissSearchOutside
 import com.hwb.aianswerer.ui.components.V19Card
 import com.hwb.aianswerer.ui.components.V19EqualHeightRow
 import com.hwb.aianswerer.ui.components.V19MicroBadge
 import com.hwb.aianswerer.ui.components.V19SegmentedBar
 import com.hwb.aianswerer.ui.components.V19SelectionTile
 import com.hwb.aianswerer.ui.components.V19Switch
-import com.hwb.aianswerer.ui.components.V19VersionPill
 import com.hwb.aianswerer.ui.components.hairlineBorder
 import com.hwb.aianswerer.ui.components.subtleSurface
-import com.hwb.aianswerer.ui.icons.LocalIcons
 import com.hwb.aianswerer.ui.navigation.CollapsingTopAppBar
+import com.hwb.aianswerer.ui.navigation.LocalSubTabEntrance
 import com.hwb.aianswerer.ui.navigation.LocalTabPageActive
 import com.hwb.aianswerer.ui.navigation.LocalTopBarBackdrop
-import com.hwb.aianswerer.ui.navigation.collapsingTopBarNestedScroll
+import com.hwb.aianswerer.ui.navigation.MODELS_PROVIDER_ENTRANCE_FIRST_INDEX
+import com.hwb.aianswerer.ui.navigation.MODELS_PROVIDER_ENTRANCE_SLOT_COUNT
 import com.hwb.aianswerer.ui.navigation.layerBackdropIfNotNull
 import com.hwb.aianswerer.ui.navigation.rememberCollapsingTopBarState
+import com.hwb.aianswerer.ui.navigation.rememberSubTabEntranceState
+import com.hwb.aianswerer.ui.navigation.subTabEntrance
 import com.hwb.aianswerer.ui.navigation.tabEntrance
 import com.hwb.aianswerer.ui.pages.PageBackground
 import com.hwb.aianswerer.ui.theme.DH
@@ -90,6 +95,9 @@ import com.hwb.aianswerer.ui.theme.Themed
 import kotlinx.coroutines.launch
 
 private enum class ModelsScope { ENABLED, CATALOG }
+
+// The routing card and filter bar are the two lazy items above the provider rows.
+private const val PROVIDER_LIST_HEADER_COUNT = 2
 
 internal fun ProviderState.toRoutingProviderConfig(
     catalogModels: List<com.hwb.aianswerer.providers.ModelEntry> = emptyList()
@@ -145,7 +153,12 @@ fun ModelsTabPage(
     val isPreview = LocalInspectionMode.current
     val scope = rememberCoroutineScope()
     val pageActive = LocalTabPageActive.current
-    val handledRevision = remember { mutableIntStateOf(-1) }
+    val focusManager = LocalFocusManager.current
+    // Record the revision before loading the initial fields, without subscribing the page
+    // composition to every config write. The active observer catches any later revision.
+    val handledRevision = remember {
+        mutableIntStateOf(Snapshot.withoutReadObservation { ConfigRevision.current })
+    }
 
     val providers = remember {
         val initial = if (isPreview) previewProviderStates() else buildInitialProviders()
@@ -159,6 +172,8 @@ fun ModelsTabPage(
     }
     var catalogSync by remember { mutableStateOf<CatalogSyncState>(CatalogSyncState.Idle) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    // 错误态是一次性的交互反馈：不随页面保存恢复，离开页面或点空白处即复位
+    var searchInvalid by remember { mutableStateOf(false) }
     var scopeFilter by rememberSaveable {
         mutableStateOf(
             if (providers.any { it.enabled }) ModelsScope.ENABLED else ModelsScope.CATALOG
@@ -166,6 +181,7 @@ fun ModelsTabPage(
     }
     var routeSheet by remember { mutableStateOf<ModelsRouteSheet?>(null) }
     var showAddProviderDialog by remember { mutableStateOf(false) }
+    val subTabAnim = rememberSubTabEntranceState()
 
     val initialLlm = remember { if (isPreview) null else AppConfig.resolveLlmRoute() }
     val initialVlm = remember { if (isPreview) null else AppConfig.resolveVlmRoute() }
@@ -191,12 +207,13 @@ fun ModelsTabPage(
 
     fun reloadFromStorage() {
         if (isPreview) return
+        val revision = ConfigRevision.current
         val refreshed = buildInitialProviders()
         providers.clear()
         providers.addAll(refreshed)
         catalogMeta = try { ProviderStorage.getProviderData() } catch (_: Exception) { null }
         refreshActiveRoutes()
-        handledRevision.intValue = ConfigRevision.current
+        handledRevision.intValue = revision
     }
 
     fun writeConfig(block: () -> Unit) {
@@ -205,14 +222,21 @@ fun ModelsTabPage(
         handledRevision.intValue = ConfigRevision.current
     }
 
+    val listState = rememberLazyListState()
+    val firstProviderAtEntrance = remember { mutableIntStateOf(0) }
     LaunchedEffect(pageActive, isPreview) {
         if (!pageActive) {
             routeSheet = null
             showAddProviderDialog = false
+            // 切走标签页 / 进入二级页等同于点按搜索框外部：收起等待输入与空值错误状态
+            searchInvalid = false
+            focusManager.clearFocus()
             return@LaunchedEffect
         }
+        // Use the current scroll position for this entrance, keeping the order fixed while scrolling.
+        firstProviderAtEntrance.intValue =
+            (listState.firstVisibleItemIndex - PROVIDER_LIST_HEADER_COUNT).coerceAtLeast(0)
         if (isPreview) return@LaunchedEffect
-        reloadFromStorage()
         snapshotFlow { ConfigRevision.current }.collect { rev ->
             if (rev == handledRevision.intValue) return@collect
             reloadFromStorage()
@@ -228,6 +252,17 @@ fun ModelsTabPage(
             query = searchQuery
         )
     }
+
+    // 子标签内容入场：厂商行（无匹配时为 1 张空态卡）+ 末尾「添加自定义厂商」按钮，从上到下错峰。
+    fun subTabItemCount(scope: ModelsScope): Int {
+        val count = filterProviderStates(
+            providers = providers.toList(),
+            enabledOnly = scope == ModelsScope.ENABLED,
+            query = searchQuery
+        ).size
+        return count.coerceAtLeast(1) + 1
+    }
+    val addProviderIndex = filtered.size.coerceAtLeast(1)
 
     val allRoutableModels = remember(providerSnapshot, isPreview) {
         providerSnapshot
@@ -268,27 +303,26 @@ fun ModelsTabPage(
             activeLlm.modelId == activeVlm.modelId && activeLlm.providerId == activeVlm.providerId
     } else sameRuntimeTarget
 
-    val listState = rememberLazyListState()
-    val dummyScroll = androidx.compose.foundation.rememberScrollState()
-    val topBarState = rememberCollapsingTopBarState(dummyScroll, estimatedLargeTitleHeight = 62.dp)
+    val topBarState = rememberCollapsingTopBarState(listState, estimatedLargeTitleHeight = 62.dp)
     val topBackdrop = LocalTopBarBackdrop.current
     val density = LocalDensity.current
     val contentTopPadding = with(density) { topBarState.expandedHeightPx.toDp() } + 6.dp
 
-    LaunchedEffect(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) {
-        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
-            topBarState.syncWithScrollPosition(1)
-        }
-    }
-
-    Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            // 点击搜索框以外的空白处：取消聚焦（等待输入态）并复位空值错误态
+            .dismissSearchOutside {
+                focusManager.clearFocus()
+                searchInvalid = false
+            }
+    ) {
         PageBackground(topBackdrop, t)
         Box(Modifier.fillMaxSize().layerBackdropIfNotNull(topBackdrop)) {
+            CompositionLocalProvider(LocalSubTabEntrance provides subTabAnim) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .collapsingTopBarNestedScroll(topBarState),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     top = contentTopPadding,
                     start = 16.dp,
@@ -416,56 +450,31 @@ fun ModelsTabPage(
                             ),
                             selected = scopeFilter,
                             t = t,
-                            onSelect = { scopeFilter = it }
+                            onSelect = { target ->
+                                // 切换子标签时先同步复位入场时钟，新列表首帧即从上方开始依次滑入。
+                                if (target != scopeFilter) subTabAnim.prepare(subTabItemCount(target))
+                                scopeFilter = target
+                            }
                         )
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(t.gt)
-                                .border(1.dp, t.hairlineBorder(), RoundedCornerShape(13.dp))
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(LocalIcons.Search, contentDescription = "搜索", tint = t.osv, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Box(Modifier.weight(1f)) {
-                                if (searchQuery.isEmpty()) {
-                                    Text(
-                                        "搜索厂商名称或模型 ID...",
-                                        style = DW.BodySmall.copy(color = t.osv.copy(alpha = 0.65f), fontSize = 12.5.sp)
-                                    )
-                                }
-                                BasicTextField(
-                                    value = searchQuery,
-                                    onValueChange = { searchQuery = it },
-                                    singleLine = true,
-                                    textStyle = DW.BodySmall.copy(color = t.ob, fontSize = 12.5.sp),
-                                    cursorBrush = SolidColor(t.p),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                        BouncySearchInput(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = "搜索厂商名称或模型 ID...",
+                            t = t,
+                            invalid = searchInvalid,
+                            onInvalidChange = { searchInvalid = it },
+                            onSubmit = {
+                                // 结果已随输入实时过滤；提交时让结果区重新错峰落入，作为检索确认回弹
+                                subTabAnim.prepare(subTabItemCount(scopeFilter))
                             }
-                            if (searchQuery.isNotEmpty()) {
-                                Spacer(Modifier.width(6.dp))
-                                Box(
-                                    Modifier
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(t.subtleSurface())
-                                        .clickable { searchQuery = "" },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("✕", style = DW.LabelSmall.copy(color = t.osv, fontSize = 10.sp))
-                                }
-                            }
-                        }
+                        )
                     }
                 }
 
                 // ── 3. Provider Rows ──
                 if (filtered.isEmpty()) {
                     item(key = "empty_state") {
-                        V19Card(t = t, modifier = Modifier.tabEntrance(3)) {
+                        V19Card(t = t, modifier = Modifier.tabEntrance(MODELS_PROVIDER_ENTRANCE_FIRST_INDEX).subTabEntrance(0)) {
                             Text(
                                 text = if (scopeFilter == ModelsScope.ENABLED && searchQuery.isBlank()) {
                                     "当前尚未启用任何厂商。请切换至「厂商库」选择服务商或点击下方添加自定义厂商。"
@@ -477,7 +486,7 @@ fun ModelsTabPage(
                         }
                     }
                 } else {
-                    items(items = filtered, key = { it.def.id }) { ps ->
+                    itemsIndexed(items = filtered, key = { _, ps -> ps.def.id }) { index, ps ->
                         val isLegacy = ProviderCatalogPolicy.isExcluded(ps.def.id)
                         val hasKey = ps.apiKey.isNotBlank() || ps.def.type == ModelProviderType.OLLAMA
                         val hasSelectedModel = ps.selectedModels.any(String::isNotBlank)
@@ -492,7 +501,16 @@ fun ModelsTabPage(
                                 else -> R.string.models_provider_select_model
                             }
                         )
-                        V19Card(t = t, cornerRadius = 17.dp, contentPadding = 12.dp) {
+                        V19Card(
+                            t = t,
+                            modifier = Modifier.tabEntrance {
+                                val relativeIndex = index - firstProviderAtEntrance.intValue
+                                MODELS_PROVIDER_ENTRANCE_FIRST_INDEX +
+                                    relativeIndex.coerceIn(0, MODELS_PROVIDER_ENTRANCE_SLOT_COUNT - 1)
+                            }.subTabEntrance(index),
+                            cornerRadius = 17.dp,
+                            contentPadding = 12.dp
+                        ) {
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -505,17 +523,26 @@ fun ModelsTabPage(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Box(Modifier.size(36.dp)) {
-                                        Box(
-                                            Modifier
-                                                .fillMaxSize()
-                                                .clip(RoundedCornerShape(11.dp))
-                                                .background(if (ps.enabled) ps.def.type.color else t.osv.copy(alpha = 0.42f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
+                                    Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                                        // 只保留厂商图标本身，不再垫色块底；启用时点亮为厂商品牌色，未启用时灰淡
+                                        val iconRes = providerIconRes(ps.def.id)
+                                        val iconTint = if (ps.enabled) {
+                                            val brand = providerBrandColor(ps.def.id)
+                                            if (brand == Color.Unspecified) monochromeBrandColor(t.isLight) else brand
+                                        } else {
+                                            t.osv.copy(alpha = 0.55f)
+                                        }
+                                        if (iconRes != null) {
+                                            Icon(
+                                                painter = painterResource(iconRes),
+                                                contentDescription = null,
+                                                tint = iconTint,
+                                                modifier = Modifier.size(26.dp)
+                                            )
+                                        } else {
                                             Text(
                                                 ps.def.name.take(1).uppercase(),
-                                                style = DW.LabelLarge.copy(color = Color.White, fontWeight = FontWeight.Bold)
+                                                style = DW.TitleMedium.copy(color = iconTint, fontWeight = FontWeight.Bold)
                                             )
                                         }
                                         Box(
@@ -575,7 +602,10 @@ fun ModelsTabPage(
                                         if (idx >= 0) {
                                             val updated = providers[idx].copy(enabled = wantEnabled)
                                             providers[idx] = updated
-                                            writeConfig { persistProviderState(updated) }
+                                            writeConfig {
+                                                persistProviderState(updated)
+                                                refreshActiveRoutes()
+                                            }
                                         }
                                     }
                                 )
@@ -600,6 +630,7 @@ fun ModelsTabPage(
                     Box(
                         Modifier
                             .fillMaxWidth()
+                            .subTabEntrance(addProviderIndex)
                             .clip(RoundedCornerShape(14.dp))
                             .background(t.p.copy(alpha = 0.08f))
                             .border(1.dp, t.p.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
@@ -611,16 +642,15 @@ fun ModelsTabPage(
                     }
                 }
             }
+            }
         }
 
         CollapsingTopAppBar(
             t = t,
             title = stringResource(R.string.tab_models),
-            subtitle = "配置厂商密钥、拉取模型并一键指派主/视槽位",
             state = topBarState,
             backdrop = topBackdrop,
-            modifier = Modifier.align(Alignment.TopCenter).zIndex(10f),
-            trailingAction = { V19VersionPill("v${BuildConfig.VERSION_NAME}", t) }
+            modifier = Modifier.align(Alignment.TopCenter).zIndex(10f)
         )
 
         // ── Quick LLM / VLM Route Switcher Sheets ──
@@ -690,3 +720,5 @@ private fun ModelsTabLightPreview() = Themed(LH) { t -> ModelsTabPage(t, onOpenP
 @Preview(name = "模型 Tab v1.9 — 深色", widthDp = 390, heightDp = 820, showBackground = true)
 @Composable
 private fun ModelsTabDarkPreview() = Themed(DH) { t -> ModelsTabPage(t, onOpenProviderDetail = {}) }
+
+

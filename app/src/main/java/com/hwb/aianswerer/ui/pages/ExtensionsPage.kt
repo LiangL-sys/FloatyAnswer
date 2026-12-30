@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,7 +50,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.hwb.aianswerer.BuildConfig
 import com.hwb.aianswerer.R
 import com.hwb.aianswerer.api.search.WebSearchSelection
 import com.hwb.aianswerer.config.AppConfig
@@ -67,17 +67,18 @@ import com.hwb.aianswerer.ui.components.V19Card
 import com.hwb.aianswerer.ui.components.V19MicroBadge
 import com.hwb.aianswerer.ui.components.V19SegmentedBar
 import com.hwb.aianswerer.ui.components.V19Switch
-import com.hwb.aianswerer.ui.components.V19VersionPill
 import com.hwb.aianswerer.ui.components.V19WarnBanner
 import com.hwb.aianswerer.ui.components.hairlineBorder
 import com.hwb.aianswerer.ui.components.subtleSurface
 import com.hwb.aianswerer.ui.pages.extensions.AddMcpServerSheet
 import com.hwb.aianswerer.ui.navigation.CollapsingTopAppBar
+import com.hwb.aianswerer.ui.navigation.LocalSubTabEntrance
 import com.hwb.aianswerer.ui.navigation.LocalTabPageActive
 import com.hwb.aianswerer.ui.navigation.LocalTopBarBackdrop
-import com.hwb.aianswerer.ui.navigation.collapsingTopBarNestedScroll
 import com.hwb.aianswerer.ui.navigation.layerBackdropIfNotNull
 import com.hwb.aianswerer.ui.navigation.rememberCollapsingTopBarState
+import com.hwb.aianswerer.ui.navigation.rememberSubTabEntranceState
+import com.hwb.aianswerer.ui.navigation.subTabEntrance
 import com.hwb.aianswerer.ui.navigation.tabEntrance
 import com.hwb.aianswerer.ui.theme.DH
 import com.hwb.aianswerer.ui.theme.DW
@@ -130,6 +131,7 @@ fun ExtensionsPage(
     var mcpServers by remember { mutableStateOf<List<McpServerConfig>>(emptyList()) }
     var scopeFilter by rememberSaveable { mutableStateOf(ExtScope.ALL) }
     var showAddMcpSheet by remember { mutableStateOf(false) }
+    val subTabAnim = rememberSubTabEntranceState()
 
     fun reloadAll() {
         if (isPreview) {
@@ -138,6 +140,7 @@ fun ExtensionsPage(
             }
             return
         }
+        val revision = ConfigRevision.current
         searchGlobalEnabled = WebSearchStorage.isSearchEnabled()
         defaultSearchName = AppConfig.getWebSearchProvider()
         toolPolicy = McpServerStorage.getToolPolicy()
@@ -152,7 +155,7 @@ fun ExtensionsPage(
             SearchRowModel(entry = entry, enabled = cfg.enabled, hasCredential = credOk)
         }
         mcpServers = McpServerStorage.getServers()
-        handledRevision.intValue = ConfigRevision.current
+        handledRevision.intValue = revision
     }
 
     fun writeConfig(block: () -> Unit) {
@@ -166,8 +169,10 @@ fun ExtensionsPage(
             showAddMcpSheet = false
             return@LaunchedEffect
         }
-        reloadAll()
-        if (isPreview) return@LaunchedEffect
+        if (isPreview) {
+            reloadAll()
+            return@LaunchedEffect
+        }
         snapshotFlow { ConfigRevision.current }.collect { rev ->
             if (rev == handledRevision.intValue) return@collect
             reloadAll()
@@ -199,6 +204,15 @@ fun ExtensionsPage(
     val visibleSearch = if (scopeFilter == ExtScope.ENABLED) searchRows.filter { it.enabled } else searchRows
     val visibleMcp = if (scopeFilter == ExtScope.ENABLED) mcpServers.filter { it.enabled } else mcpServers
 
+    // 子标签内容入场：标题 + 行（无行时为空态卡）+ 标题 + 行 + 添加按钮，从上到下依次错峰。
+    fun subTabItemCount(scope: ExtScope): Int {
+        val searchCount = if (scope == ExtScope.ENABLED) searchRows.count { it.enabled } else searchRows.size
+        val mcpCount = if (scope == ExtScope.ENABLED) mcpServers.count { it.enabled } else mcpServers.size
+        return 1 + searchCount.coerceAtLeast(1) + 1 + mcpCount.coerceAtLeast(1) + 1
+    }
+    val mcpHeaderIndex = 1 + visibleSearch.size.coerceAtLeast(1)
+    val addMcpIndex = mcpHeaderIndex + 1 + visibleMcp.size.coerceAtLeast(1)
+
     val currentModel = if (isPreview) "deepseek-flash" else currentRoute?.modelId.orEmpty()
     val modelSupportsTools = isPreview || currentRoute?.supportsTools == true
     val mcpClientReady = McpRegistry.isClientReady()
@@ -206,10 +220,10 @@ fun ExtensionsPage(
     Box(Modifier.fillMaxSize()) {
         PageBackground(topBackdrop, t)
         Box(Modifier.fillMaxSize().layerBackdropIfNotNull(topBackdrop)) {
+            CompositionLocalProvider(LocalSubTabEntrance provides subTabAnim) {
             Column(
                 Modifier
                     .fillMaxSize()
-                    .collapsingTopBarNestedScroll(topBarState)
                     .verticalScroll(scrollState)
                     .padding(top = contentTopPadding, start = 16.dp, end = 16.dp, bottom = 32.dp + bottomInset),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -284,27 +298,31 @@ fun ExtensionsPage(
                     ),
                     selected = scopeFilter,
                     t = t,
-                    onSelect = { scopeFilter = it },
+                    onSelect = { scope ->
+                        // 切换子标签时先同步复位入场时钟，新内容首帧直接从上方开始滑入。
+                        if (scope != scopeFilter) subTabAnim.prepare(subTabItemCount(scope))
+                        scopeFilter = scope
+                    },
                     modifier = Modifier.tabEntrance(2)
                 )
 
                 // ── 3. Built-in Web Search Section ──
                 Column(
-                    Modifier.fillMaxWidth().tabEntrance(2),
+                    Modifier.fillMaxWidth().tabEntrance(3),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         "联网搜索（内置 · ${visibleSearch.size}）",
                         style = DW.LabelSmall.copy(color = t.osv, fontWeight = FontWeight.Bold, fontSize = 11.5.sp),
-                        modifier = Modifier.padding(horizontal = 4.dp)
+                        modifier = Modifier.subTabEntrance(0).padding(horizontal = 4.dp)
                     )
 
                     if (visibleSearch.isEmpty()) {
-                        V19Card(t = t, contentPadding = 14.dp) {
+                        V19Card(t = t, modifier = Modifier.subTabEntrance(1), contentPadding = 14.dp) {
                             Text("暂未启用任何联网搜索服务，请切换至「全部扩展」点击进入配置。", style = DW.BodySmall.copy(color = t.osv))
                         }
                     } else {
-                        visibleSearch.forEach { row ->
+                        visibleSearch.forEachIndexed { rowIndex, row ->
                             val isDefault = row.enabled && (defaultSearchName == row.entry.name || (defaultSearchName.isBlank() && row == visibleSearch.firstOrNull { it.enabled }))
                             val badgeLabel = when {
                                 row.entry.id == "exa-mcp" -> "MCP · 免 Key"
@@ -312,7 +330,12 @@ fun ExtensionsPage(
                                 row.entry.requiresHost -> "LOCAL"
                                 else -> "FREE"
                             }
-                            V19Card(t = t, cornerRadius = 17.dp, contentPadding = 12.dp) {
+                            V19Card(
+                                t = t,
+                                modifier = Modifier.subTabEntrance(1 + rowIndex),
+                                cornerRadius = 17.dp,
+                                contentPadding = 12.dp
+                            ) {
                                 Row(
                                     Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -425,11 +448,11 @@ fun ExtensionsPage(
 
                 // ── 4. External MCP Servers (Extensible Interface) ──
                 Column(
-                    Modifier.fillMaxWidth().tabEntrance(3),
+                    Modifier.fillMaxWidth().tabEntrance(4),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        Modifier.fillMaxWidth().subTabEntrance(mcpHeaderIndex).padding(horizontal = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -445,17 +468,22 @@ fun ExtensionsPage(
                     }
 
                     if (visibleMcp.isEmpty()) {
-                        V19Card(t = t, contentPadding = 14.dp) {
+                        V19Card(t = t, modifier = Modifier.subTabEntrance(mcpHeaderIndex + 1), contentPadding = 14.dp) {
                             Text(
-                                text = "已预留 McpClient / McpServerStorage / McpRegistry 扩展接口。可提前登记 MCP Server，接入协议客户端后点击条目即可拉取并按需开关每个 Tool。",
+                                text = "尚未添加外部 MCP Server。点击下方「+ 添加自定义 MCP Server」登记服务地址，保存后会自动握手并拉取可用 Tools，开启的工具将暴露给支持 Function Calling 的模型。",
                                 style = DW.BodySmall.copy(color = t.osv, fontSize = 11.5.sp, lineHeight = 17.sp)
                             )
                         }
                     } else {
-                        visibleMcp.forEach { server ->
+                        visibleMcp.forEachIndexed { serverIndex, server ->
                             val activeTools = server.tools.count { it.enabled }
                             val totalTools = server.tools.size
-                            V19Card(t = t, cornerRadius = 17.dp, contentPadding = 12.dp) {
+                            V19Card(
+                                t = t,
+                                modifier = Modifier.subTabEntrance(mcpHeaderIndex + 1 + serverIndex),
+                                cornerRadius = 17.dp,
+                                contentPadding = 12.dp
+                            ) {
                                 Row(
                                     Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -537,6 +565,7 @@ fun ExtensionsPage(
                     Box(
                         Modifier
                             .fillMaxWidth()
+                            .subTabEntrance(addMcpIndex)
                             .clip(RoundedCornerShape(14.dp))
                             .background(t.p.copy(alpha = 0.08f))
                             .border(1.dp, t.p.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
@@ -548,16 +577,15 @@ fun ExtensionsPage(
                     }
                 }
             }
+            }
         }
 
         CollapsingTopAppBar(
             t = t,
             title = stringResource(R.string.tab_extensions),
-            subtitle = "管理联网搜索源与通用 MCP 扩展能力",
             state = topBarState,
             backdrop = topBackdrop,
-            modifier = Modifier.align(Alignment.TopCenter).zIndex(10f),
-            trailingAction = { V19VersionPill("v${BuildConfig.VERSION_NAME}", t) }
+            modifier = Modifier.align(Alignment.TopCenter).zIndex(10f)
         )
 
         if (showAddMcpSheet) {
@@ -581,6 +609,10 @@ fun ExtensionsPage(
                             Toast.makeText(context, R.string.mcp_token_save_failed, Toast.LENGTH_LONG).show()
                             return@AddMcpServerSheet
                         }
+                        // 保存新的 MCP Server 即视为启用扩展：自动打开扩展工具总控，保证模型可立即调用
+                        if (!WebSearchStorage.isSearchEnabled()) {
+                            WebSearchStorage.saveSearchEnabled(true)
+                        }
                         reloadAll()
                         Toast.makeText(context, "已保存 MCP 配置：$name", Toast.LENGTH_SHORT).show()
                     }
@@ -591,3 +623,7 @@ fun ExtensionsPage(
         }
     }
 }
+
+
+
+

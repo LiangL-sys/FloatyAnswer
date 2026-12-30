@@ -52,7 +52,6 @@ import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.hwb.aianswerer.BuildConfig
 import com.hwb.aianswerer.R
 import com.hwb.aianswerer.ScreenReaderService
 import com.hwb.aianswerer.api.diagnostics.AvailabilityCheckCoordinator
@@ -70,7 +69,6 @@ import com.hwb.aianswerer.providers.ProviderConfigResolver
 import com.hwb.aianswerer.providers.ProviderStorage
 import com.hwb.aianswerer.providers.WebSearchStorage
 import com.hwb.aianswerer.ui.components.HomeBrandTitle
-import com.hwb.aianswerer.ui.components.V19VersionPill
 import com.hwb.aianswerer.ui.components.hairlineBorder
 import com.hwb.aianswerer.ui.components.subtleSurface
 import com.hwb.aianswerer.ui.navigation.AppTab
@@ -78,7 +76,6 @@ import com.hwb.aianswerer.ui.navigation.CollapsingTopAppBar
 import com.hwb.aianswerer.ui.navigation.CollapsingTopBarState
 import com.hwb.aianswerer.ui.navigation.LocalTabPageActive
 import com.hwb.aianswerer.ui.navigation.LocalTopBarBackdrop
-import com.hwb.aianswerer.ui.navigation.collapsingTopBarNestedScroll
 import com.hwb.aianswerer.ui.navigation.layerBackdropIfNotNull
 import com.hwb.aianswerer.ui.navigation.rememberCollapsingTopBarState
 import com.hwb.aianswerer.ui.navigation.tabEntrance
@@ -318,7 +315,6 @@ internal fun HomePage(
             Column(
                 Modifier
                     .fillMaxSize()
-                    .collapsingTopBarNestedScroll(topBarState)
                     .verticalScroll(scrollState)
                     .padding(top = contentTopPadding, start = 16.dp, end = 16.dp, bottom = 28.dp + bottomInset),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -353,17 +349,7 @@ internal fun HomePage(
                     modifier = Modifier.tabEntrance(1)
                 )
 
-                // ── 2. Dynamic Environment & Permission Bar ──
-                HomePermissionCard(
-                    t = t,
-                    readiness = readiness,
-                    onItemAction = { itemId ->
-                        handleReadinessItemAction(context, itemId, shizukuStatus)
-                    },
-                    modifier = Modifier.tabEntrance(2)
-                )
-
-                // ── 3. Step 01 · 获取内容 ──
+                // ── 2. Step 01 · 获取内容 ──
                 HomeCaptureStepCard(
                     t = t,
                     shizukuMode = shizukuMode,
@@ -409,10 +395,10 @@ internal fun HomePage(
                         writeConfig(notifyOverlay = true) { AppConfig.saveShizukuForceVision(force) }
                     },
                     onWriteLocalConfig = { notifyOverlay, block -> writeConfig(notifyOverlay, block) },
-                    modifier = Modifier.tabEntrance(3)
+                    modifier = Modifier.tabEntrance(2)
                 )
 
-                // ── 4. Step 02 · 模型与模式 ──
+                // ── 3. Step 02 · 模型与模式 ──
                 HomeModelStepCard(
                     t = t,
                     effectiveLlmId = effectiveLlmId,
@@ -430,10 +416,10 @@ internal fun HomePage(
                     onOpenLlmSheet = { activeSheet = HomeSheet.LLM },
                     onOpenVlmSheet = { activeSheet = HomeSheet.VLM },
                     onWriteLocalConfig = { notifyOverlay, block -> writeConfig(notifyOverlay, block) },
-                    modifier = Modifier.tabEntrance(4)
+                    modifier = Modifier.tabEntrance(3)
                 )
 
-                // ── 5. Step 03 · 扩展能力 ──
+                // ── 4. Step 03 · 扩展能力 ──
                 HomeExtensionsStepCard(
                     t = t,
                     llmSupportsTools = llmSupportsTools,
@@ -458,6 +444,16 @@ internal fun HomePage(
                         }
                     },
                     onWriteLocalConfig = { notifyOverlay, block -> writeConfig(notifyOverlay, block) },
+                    modifier = Modifier.tabEntrance(4)
+                )
+
+                // ── 5. Dynamic Environment & Permission Bar (Frosted Glass) ──
+                HomePermissionCard(
+                    t = t,
+                    readiness = readiness,
+                    onItemAction = { itemId ->
+                        handleReadinessItemAction(context, itemId, shizukuStatus)
+                    },
                     modifier = Modifier.tabEntrance(5)
                 )
 
@@ -548,8 +544,7 @@ internal fun HomePage(
                     isAnswerModeActive = isAnswerModeActive,
                     modelConfigured = modelConfigured,
                     onStartClick = onStartClick,
-                    onStopClick = onStopClick,
-                    onOpenModelsTab = { onNavigateTab(AppTab.MODELS) }
+                    onStopClick = onStopClick
                 )
             }
         )
@@ -613,43 +608,30 @@ private fun HomeTopBarTrailingAction(
     isAnswerModeActive: Boolean,
     modelConfigured: Boolean,
     onStartClick: () -> Unit,
-    onStopClick: () -> Unit,
-    onOpenModelsTab: () -> Unit
+    onStopClick: () -> Unit
 ) {
+    if (!isAnswerModeActive && !modelConfigured) return
+
     val showCompactTopCta by remember(topBarState) {
         derivedStateOf { topBarState.collapsedFraction > 0.55f }
     }
     if (showCompactTopCta) {
-        val pillBg = when {
-            isAnswerModeActive -> Color(0xFF2D8A56)
-            !modelConfigured -> Color(0xFF7C7E85)
-            else -> t.p
-        }
+        val pillBg = if (isAnswerModeActive) Color(0xFF2D8A56) else t.p
         val pillFg = pillBg.contrastOnColor()
         Box(
             Modifier
                 .clip(RoundedCornerShape(999.dp))
                 .background(pillBg)
-                .clickable {
-                    when {
-                        isAnswerModeActive -> onStopClick()
-                        !modelConfigured -> onOpenModelsTab()
-                        else -> onStartClick()
-                    }
-                }
+                .clickable(onClick = if (isAnswerModeActive) onStopClick else onStartClick)
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
             Text(
-                text = stringResource(when {
-                    isAnswerModeActive -> R.string.home_action_stop_short
-                    !modelConfigured -> R.string.home_action_configure_short
-                    else -> R.string.home_action_start_short
-                }),
+                text = stringResource(
+                    if (isAnswerModeActive) R.string.home_action_stop_short else R.string.home_action_start_short
+                ),
                 style = DW.LabelSmall.copy(color = pillFg, fontWeight = FontWeight.Bold)
             )
         }
-    } else {
-        V19VersionPill(text = "v${BuildConfig.VERSION_NAME}", t = t)
     }
 }
 

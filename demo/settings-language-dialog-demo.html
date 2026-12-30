@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>输出语言弹窗 · 白底 BUG 复现与修复 Demo</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #10141d; color: #e7ecf5; min-height: 100vh;
+    display: flex; flex-direction: column; align-items: center; gap: 18px;
+    padding: 24px 16px 48px;
+  }
+  .head { width: 100%; max-width: 1040px; display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between; }
+  .head h1 { margin: 0 0 6px; font-size: 19px; font-weight: 700; }
+  .head p { margin: 0; font-size: 12.5px; line-height: 1.7; color: #98a3b8; max-width: 700px; }
+  .head p b { color: #d5deee; font-weight: 600; }
+  .modes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .mode {
+    border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.07); color: #dfe6f3;
+    border-radius: 999px; padding: 8px 14px; font-size: 12px; cursor: pointer; font-family: inherit; transition: .15s;
+  }
+  .mode:hover { background: rgba(255,255,255,.13); }
+  .mode.on { background: #2f6fe0; border-color: #2f6fe0; color: #fff; font-weight: 600; }
+  .mode.on.bug { background: #c0392b; border-color: #c0392b; }
+  .mode.on.rec { background: linear-gradient(135deg,#2f8f5b,#34b06a); border-color: #2f8f5b; }
+
+  /* ── 手机外壳 ── */
+  .phone {
+    --bg-a: #EBF1F7; --bg-b: #DFEAFA; --bg-c: #BAD5F5;
+    --card-a: rgba(255,255,255,.72); --card-b: rgba(255,255,255,.54); --card-br: rgba(255,255,255,.74);
+    --card-shadow: 0 10px 24px rgba(29,53,87,.20);
+    --ob: #1C2025; --osv: #494D54; --p: #156CDD; --pc: #DCEBFF; --opc: #0A397A;
+    --subtle: rgba(255,255,255,.44); --hairline: rgba(255,255,255,.72);
+    --seg-ind: rgba(255,255,255,.88); --seg-ind-br: rgba(255,255,255,.92);
+    --panel-a: rgba(244,248,253,.96); --panel-b: rgba(232,241,252,.94); --panel-br: rgba(255,255,255,.85);
+    --panel-shadow: 0 22px 50px rgba(15,30,60,.35);
+    --win-bg: #ffffff; --win-bg-dark: #1b1b1f;
+    position: relative; width: 390px; max-width: 100%; height: 760px;
+    border-radius: 42px; overflow: hidden; background: linear-gradient(160deg, var(--bg-a), var(--bg-b) 55%, var(--bg-c));
+    box-shadow: 0 0 0 8px #0b0d12, 0 0 0 10px #2c303a, 0 30px 70px rgba(0,0,0,.55);
+    transition: background .25s; color: var(--ob);
+  }
+  .phone.dark {
+    --bg-a: #050A13; --bg-b: #0D1B30; --bg-c: #1A3354;
+    --card-a: rgba(21,34,54,.68); --card-b: rgba(13,22,38,.52); --card-br: rgba(255,255,255,.22);
+    --card-shadow: 0 12px 26px rgba(0,0,0,.42);
+    --ob: #EAF0F7; --osv: #96A4B8; --p: #4C99F8; --pc: #152D4D; --opc: #DEEEFF;
+    --subtle: rgba(255,255,255,.08); --hairline: rgba(255,255,255,.22);
+    --seg-ind: rgba(27,46,75,.80); --seg-ind-br: rgba(255,255,255,.28);
+    --panel-a: rgba(22,36,58,.96); --panel-b: rgba(13,23,40,.94); --panel-br: rgba(255,255,255,.24);
+    --panel-shadow: 0 22px 50px rgba(0,0,0,.55);
+  }
+  .statusbar {
+    position: absolute; top: 0; left: 0; right: 0; height: 44px; z-index: 3; pointer-events: none;
+    display: flex; align-items: center; justify-content: space-between; padding: 12px 26px 0;
+    font-size: 12.5px; font-weight: 600; color: var(--ob);
+  }
+  .page { position: absolute; inset: 0; padding: 56px 16px 20px; overflow: hidden; transition: filter .2s; }
+  .big-title { font-size: 28px; font-weight: 800; letter-spacing: -.4px; margin: 2px 2px 14px; color: var(--ob); }
+
+  /* ── 毛玻璃卡片 ── */
+  .card {
+    position: relative; border-radius: 20px; padding: 14px; margin-bottom: 12px;
+    background: linear-gradient(180deg, var(--card-a), var(--card-b));
+    border: 1px solid var(--card-br); box-shadow: var(--card-shadow);
+  }
+  .card::before { content: ""; position: absolute; left: 12%; right: 12%; top: 0; height: 1px; background: linear-gradient(90deg, transparent, rgba(255,255,255,.85), transparent); }
+  .phone.dark .card::before { background: linear-gradient(90deg, transparent, rgba(255,255,255,.42), transparent); }
+  .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
+  .card-title { font-size: 13.5px; font-weight: 700; color: var(--ob); }
+  .link { font-size: 11.5px; font-weight: 600; color: var(--p); cursor: pointer; padding: 4px 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    font-family: inherit; font-size: 11.5px; line-height: 16px; font-weight: 600;
+    padding: 6px 10px; border-radius: 10px; cursor: pointer;
+    background: var(--subtle); border: 1px solid var(--hairline); color: var(--ob);
+  }
+  .chip.on { background: var(--pc); border-color: var(--p); color: var(--opc); }
+  .sep { height: 1px; background: var(--hairline); margin: 10px 0; }
+  .kv { display: flex; align-items: center; justify-content: space-between; padding: 5px 0; font-size: 12.5px; }
+  .kv .k { color: var(--ob); font-weight: 600; }
+  .kv .v { color: var(--osv); font-size: 11.5px; }
+  .hint-line { font-size: 11px; color: var(--osv); margin: 0 2px 10px; line-height: 1.6; }
+
+  /* ── 遮罩层 ── */
+  .overlay { position: absolute; inset: 0; z-index: 5; display: none; }
+  .overlay.show { display: block; }
+  .scrim { position: absolute; inset: 0; background: rgba(6,12,24,.34); opacity: 0; transition: opacity .2s; }
+  .overlay.show .scrim { opacity: 1; }
+  .phone.dark .scrim { background: rgba(0,0,0,.5); }
+
+  /* 方案 A：居中 */
+  .center-wrap { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px 16px; pointer-events: none; }
+  .panel-outer { position: relative; width: 100%; pointer-events: auto; animation: pop .22s cubic-bezier(.2,.9,.3,1.12); }
+  @keyframes pop { from { opacity: 0; transform: scale(.955); } to { opacity: 1; transform: none; } }
+  .panel {
+    position: relative; border-radius: 24px; padding: 14px 16px 16px;
+    background: linear-gradient(180deg, var(--panel-a), var(--panel-b));
+    border: 1px solid var(--panel-br); box-shadow: var(--panel-shadow);
+  }
+  .grab { width: 38px; height: 4px; border-radius: 999px; background: var(--ob); opacity: .18; margin: 0 auto 10px; }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; gap: 8px; }
+  .panel-title { font-size: 15px; font-weight: 700; color: var(--ob); white-space: nowrap; }
+  .close { width: 28px; height: 28px; border-radius: 50%; border: none; background: var(--subtle); color: var(--osv); font-size: 12px; cursor: pointer; flex: none; font-family: inherit; }
+  .list { display: flex; flex-direction: column; gap: 7px; max-height: 400px; overflow-y: auto; padding-right: 2px; scrollbar-width: thin; }
+  .row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; text-align: left;
+    padding: 10px 12px; border-radius: 13px; cursor: pointer; font-family: inherit;
+    background: var(--subtle); border: 1px solid var(--hairline); color: var(--ob); transition: background .15s, border-color .15s;
+  }
+  .row:hover { border-color: var(--p); }
+  .row.on { background: var(--pc); border-color: var(--p); }
+  .row .t { font-size: 13px; line-height: 17px; font-weight: 600; }
+  .row.on .t { color: var(--opc); }
+  .row .s { font-size: 10.5px; line-height: 14px; color: var(--osv); margin-top: 2px; }
+  .row.on .s { color: var(--opc); opacity: .78; }
+  .row .check { font-weight: 800; font-size: 14px; color: var(--p); visibility: hidden; }
+  .row.on .check { visibility: visible; }
+
+  /* BUG：Dialog 窗口默认 windowBackground 白底，从面板四周外扩 16/24dp，直角 */
+  .slab { position: absolute; inset: -24px -16px; background: var(--win-bg); z-index: -1; }
+  .phone.dark .slab { background: var(--win-bg-dark); }
+
+  /* 方案 B：底部浮岛抽屉 */
+  .sheet-scrim { position: absolute; inset: 0; background: rgba(6,12,24,.42); }
+  .sheet {
+    position: absolute; left: 0; right: 0; bottom: 0; border-radius: 28px 28px 0 0;
+    padding: 10px 16px 22px; display: flex; flex-direction: column; max-height: 76%;
+    background: linear-gradient(180deg, var(--panel-a), var(--panel-b));
+    border: 1px solid var(--panel-br); border-bottom: none; box-shadow: 0 -18px 44px rgba(10,20,40,.32);
+    animation: slideUp .28s cubic-bezier(.2,.85,.3,1);
+  }
+  @keyframes slideUp { from { transform: translateY(100%); } to { transform: none; } }
+  .sheet .grab { height: 5px; width: 38px; margin-bottom: 12px; }
+  .sheet-sub { font-size: 11.5px; color: var(--osv); margin: -6px 0 12px; }
+  .sheet .list { max-height: none; flex: 1; min-height: 0; }
+
+  /* 方案 C：右侧浮岛抽屉 —— 贴着右边缘但四周留白，圆角浮起 */
+  .side-scrim { position: absolute; inset: 0; background: rgba(6,12,24,.40); }
+  .phone.dark .side-scrim { background: rgba(0,0,0,.54); }
+  .side {
+    position: absolute; top: 58px; bottom: 22px; right: 12px; width: 304px; max-width: calc(100% - 24px);
+    display: flex; flex-direction: column; padding: 16px 14px 14px 16px; border-radius: 26px;
+    background: linear-gradient(180deg, var(--panel-a), var(--panel-b));
+    border: 1px solid var(--panel-br); box-shadow: -14px 18px 44px rgba(10,20,40,.34), 0 0 0 0.5px rgba(0,0,0,.04);
+    animation: slideInRight .28s cubic-bezier(.2,.85,.3,1);
+  }
+  @keyframes slideInRight { from { transform: translateX(110%); opacity: .4; } to { transform: none; opacity: 1; } }
+  .side::before {
+    content: ""; position: absolute; left: 14%; right: 14%; top: 0; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,.85), transparent); pointer-events: none;
+  }
+  .phone.dark .side::before { background: linear-gradient(90deg, transparent, rgba(255,255,255,.4), transparent); }
+  .side .panel-head { margin-bottom: 4px; }
+  .side .panel-title { font-size: 14px; }
+  .side-sub { font-size: 11px; color: var(--osv); margin-bottom: 10px; }
+  .side .list { flex: 1; min-height: 0; max-height: none; padding-right: 3px; }
+  .side .row { padding: 8px 10px; }
+  .side .row .s { margin-top: 1px; }
+  .side-tip { position: absolute; left: -11px; top: 50%; transform: translateY(-50%); width: 4px; height: 34px; border-radius: 999px; background: var(--ob); opacity: .16; }
+
+  /* 标注气泡 */
+  .callout {
+    position: absolute; z-index: 8; max-width: 190px; pointer-events: none;
+    background: #d64541; color: #fff; font-size: 11px; line-height: 1.55; padding: 7px 10px; border-radius: 10px;
+    box-shadow: 0 8px 22px rgba(190,40,40,.45); font-weight: 600; display: none;
+  }
+  .callout.show { display: block; }
+  .callout::after { content: ""; position: absolute; left: 50%; bottom: -5px; width: 10px; height: 10px; background: #d64541; transform: translateX(-50%) rotate(45deg); }
+  .callout.top::after { bottom: auto; top: -5px; }
+  .callout b { color: #fff3b0; }
+
+  .banner {
+    width: 390px; max-width: 100%; font-size: 12px; line-height: 1.65; padding: 10px 14px; border-radius: 12px;
+    background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08); color: #a9b6cb;
+  }
+  .banner b { color: #eaf1ff; }
+  .banner.bug { border-color: rgba(214,69,65,.5); background: rgba(214,69,65,.12); color: #ffc9c7; }
+  .banner.bug b { color: #fff; }
+  .banner.rec { border-color: rgba(52,176,106,.5); background: rgba(52,176,106,.12); color: #b9ecd0; }
+  .banner.rec b { color: #fff; }
+
+  /* ── 下方排查结果 ── */
+  .audit { width: 100%; max-width: 1040px; display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+  .acard { background: #161b26; border: 1px solid rgba(255,255,255,.08); border-radius: 16px; padding: 16px 18px; }
+  .acard h3 { margin: 0 0 10px; font-size: 13.5px; color: #eaf1ff; }
+  .acard table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .acard td, .acard th { text-align: left; padding: 7px 6px; border-bottom: 1px solid rgba(255,255,255,.06); color: #b9c4d8; vertical-align: top; line-height: 1.55; }
+  .acard th { color: #8d99af; font-weight: 600; font-size: 11px; }
+  .acard td:first-child { color: #e6edf9; font-weight: 600; white-space: nowrap; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; white-space: nowrap; }
+  .pill.bad { background: rgba(214,69,65,.2); color: #ff9a97; }
+  .pill.ok { background: rgba(52,176,106,.18); color: #7fe0a6; }
+  .acard p { margin: 0 0 8px; font-size: 12px; line-height: 1.75; color: #a9b6cb; }
+  .acard p:last-child { margin-bottom: 0; }
+  .acard code { font-family: ui-monospace, Consolas, monospace; font-size: 11px; background: rgba(255,255,255,.08); padding: 1px 5px; border-radius: 5px; color: #cfe0ff; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <div>
+      <h1>「答案输出语言」弹窗 · 白底 BUG 复现与修复 Demo</h1>
+      <p>根因：<b>V19SheetDialog 直接用了 Compose Dialog，却没有把 Dialog 窗口背景设为透明</b>。窗口默认 windowBackground 在浅色主题下就是纯白（深色主题下是一块深色板），而弹窗面板只铺了 <code>fillMaxWidth + padding(16, 24)</code>，于是面板四周外扩的 16dp / 24dp 露出直角白底，面板本身的半透明笔刷下面也垫着这层白。点手机里的「全部 11 种 ›」试试三种模式。</p>
+    </div>
+    <div class="modes">
+      <button class="mode on bug" data-mode="bug">① 现状（BUG 复现）</button>
+      <button class="mode" data-mode="a">② 方案 A · 透明窗口 + 自绘遮罩</button>
+      <button class="mode rec" data-mode="b">③ 方案 B · 底部毛玻璃抽屉</button>
+      <button class="mode" data-mode="c">④ 方案 C · 右侧浮岛抽屉</button>
+      <button class="mode" id="btnTheme">🌙 深色</button>
+    </div>
+  </div>
+
+  <div class="phone" id="phone">
+    <div class="statusbar"><span>16:58</span><span>5G ▮▮▮ 86%</span></div>
+    <div class="page">
+      <div class="big-title">设置</div>
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">答案输出语言</span>
+          <span class="link" id="openLink">全部 11 种 ›</span>
+        </div>
+        <div class="chips" id="quickChips"></div>
+        <div class="sep"></div>
+        <div class="kv"><span class="k">应用界面语言</span><span class="v">简体中文 / English</span></div>
+        <div class="sep"></div>
+        <div class="kv"><span class="k">自动复制纯答案</span><span class="v">已开启</span></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><span class="card-title">识别与模型</span></div>
+        <div class="kv"><span class="k">截图模式</span><span class="v">MediaProjection</span></div>
+        <div class="kv"><span class="k">VLM 视觉模型</span><span class="v">直传截图 · 已开启</span></div>
+      </div>
+      <p class="hint-line">↑ 真实弹窗根因与 V19SheetDialog 一致：Dialog 窗口没有透明化，面板外露出主题默认窗口底色。</p>
+    </div>
+    <div class="overlay" id="overlay"></div>
+    <div class="callout" id="callout"></div>
+  </div>
+
+  <div class="banner bug" id="banner"></div>
+
+  <div class="audit">
+    <div class="acard">
+      <h3>同类弹窗排查结果（全工程只有 3 处直接使用 Dialog）</h3>
+      <table>
+        <tr><th>弹窗</th><th>实现</th><th>结论</th></tr>
+        <tr><td>输出语言（11 种）</td><td>V19SheetDialog</td><td><span class="pill bad">受影响</span></td></tr>
+        <tr><td>主页 · 主推理模型 / 视觉模型 / 联网搜索选择</td><td>V19SheetDialog ×3（HomePickerSheets）</td><td><span class="pill bad">同样受影响</span></td></tr>
+        <tr><td>模型页 · 主推理 / 视觉模型路由选择</td><td>V19SheetDialog ×2（ModelsRouteSheets）</td><td><span class="pill bad">同样受影响</span></td></tr>
+        <tr><td>PremiumDialog（退出 / 权限说明等）</td><td>自带全屏黑色遮罩 + Box</td><td><span class="pill ok">不受影响</span></td></tr>
+        <tr><td>IosBottomSheet</td><td>全屏遮罩 + 自绘遮罩，已关系统 dim</td><td><span class="pill ok">不受影响</span></td></tr>
+        <tr><td>手动添加模型 / 模型选择器</td><td>fillMaxSize 遮罩 Box</td><td><span class="pill ok">不受影响</span></td></tr>
+      </table>
+    </div>
+    <div class="acard">
+      <h3>怎么修、选哪个</h3>
+      <p><b>方案 A（最小改动，1 处改 6 处生效）</b>：在 <code>V19SheetDialog</code> 里取 <code>DialogWindowProvider.window</code>，<code>setBackgroundDrawable(ColorDrawable(TRANSPARENT))</code>，关掉系统 dim，自己画一层全屏暗色遮罩（点遮罩关闭）。输出语言、主页 3 个选择器、模型页 2 个路由选择器全部一起修好，其余代码零改动。</p>
+      <p><b>方案 B（体验更好，推荐）</b>：同样先透明化窗口，再把 <code>V19SheetDialog</code> 本体改成「底部浮岛抽屉」——从底部滑入、顶部抓条、大圆角、列表区可滚动。11 项的语言列表和几百项的模型列表天生适合从底部往上展开，拇指更好够，也不会像居中弹窗那样顶着屏幕上下留白。API 不变，6 处调用点自动升级。</p>
+      <p><b>方案 C（右侧浮岛抽屉）</b>：同样先透明化窗口，面板贴在屏幕右侧、四周留白 12dp、上下占满可用高度，从右滑入。优点：长列表一屏能看更多（11 种语言全部可见，不用滚），不挡底部拇指区；缺点：手机单手握持时要点靠右上的选项略远，且 Android 手机上「右侧抽屉」比「底部抽屉」少见一些，需要习惯。</p>
+      <p>三者都会保留选中高亮 + ✓、点选即生效并关闭、点遮罩 / 返回键关闭；背景遮罩颜色浅色 34%~40% / 深色 50%+。</p>
+    </div>
+  </div>
+
+<script>
+(function () {
+  const LANGS = [
+    ['中文', '本地 OCR 与视觉模型均支持'],
+    ['English', '本地 OCR 与视觉模型均支持'],
+    ['Français', '本地 OCR 与视觉模型均支持'],
+    ['Deutsch', '本地 OCR 与视觉模型均支持'],
+    ['Español', '本地 OCR 与视觉模型均支持'],
+    ['Português', '本地 OCR 与视觉模型均支持'],
+    ['日本語 (VLM)', '建议配合视觉模型使用'],
+    ['한국어 (VLM)', '建议配合视觉模型使用'],
+    ['Русский (VLM)', '建议配合视觉模型使用'],
+    ['العربية (VLM)', '建议配合视觉模型使用'],
+    ['其他语言 (VLM)', '建议配合视觉模型使用']
+  ];
+  const QUICK = ['中文', 'English', '日本語 (VLM)', '한국어 (VLM)'];
+  let lang = '中文';
+  let mode = 'bug';
+
+  const phone = document.getElementById('phone');
+  const overlay = document.getElementById('overlay');
+  const callout = document.getElementById('callout');
+  const banner = document.getElementById('banner');
+
+  function renderChips() {
+    const box = document.getElementById('quickChips');
+    const list = QUICK.includes(lang) ? QUICK : QUICK.concat([lang]);
+    box.innerHTML = list.map(l => `<button class="chip${l === lang ? ' on' : ''}" data-lang="${l}">${l}</button>`).join('');
+  }
+
+  function rowsHtml() {
+    return LANGS.map(([name, sub]) => `
+      <button class="row${name === lang ? ' on' : ''}" data-pick="${name}">
+        <span><span class="t">${name}</span><br><span class="s">${sub}</span></span>
+        <span class="check">✓</span>
+      </button>`).join('');
+  }
+
+  function open() {
+    callout.classList.remove('show');
+    if (mode === 'bug') {
+      overlay.innerHTML = `
+        <div class="scrim"></div>
+        <div class="center-wrap">
+          <div class="panel-outer">
+            <div class="slab"></div>
+            <div class="panel">
+              <div class="grab"></div>
+              <div class="panel-head"><span class="panel-title">选择答案输出语言 (11 种)</span><button class="close">✕</button></div>
+              <div class="list">${rowsHtml()}</div>
+            </div>
+          </div>
+        </div>`;
+    } else if (mode === 'a') {
+      overlay.innerHTML = `
+        <div class="scrim"></div>
+        <div class="center-wrap">
+          <div class="panel-outer">
+            <div class="panel">
+              <div class="grab"></div>
+              <div class="panel-head"><span class="panel-title">选择答案输出语言 (11 种)</span><button class="close">✕</button></div>
+              <div class="list">${rowsHtml()}</div>
+            </div>
+          </div>
+        </div>`;
+    } else if (mode === 'c') {
+      overlay.innerHTML = `
+        <div class="side-scrim"></div>
+        <div class="side">
+          <span class="side-tip"></span>
+          <div class="panel-head"><span class="panel-title">选择答案输出语言</span><button class="close">✕</button></div>
+          <div class="side-sub">全部 11 种 · 当前：${lang} · 点选即生效</div>
+          <div class="list">${rowsHtml()}</div>
+        </div>`;
+    } else {
+      overlay.innerHTML = `
+        <div class="sheet-scrim"></div>
+        <div class="sheet">
+          <div class="grab"></div>
+          <div class="panel-head"><span class="panel-title">选择答案输出语言 (11 种)</span><button class="close">✕</button></div>
+          <div class="sheet-sub">当前：${lang} · 点选即生效</div>
+          <div class="list">${rowsHtml()}</div>
+        </div>`;
+    }
+    overlay.classList.add('show');
+    requestAnimationFrame(() => positionCallout());
+  }
+
+  function close() {
+    overlay.classList.remove('show');
+    overlay.innerHTML = '';
+    callout.classList.remove('show');
+  }
+
+  function positionCallout() {
+    if (mode !== 'bug' || !overlay.classList.contains('show')) { callout.classList.remove('show'); return; }
+    const slab = overlay.querySelector('.slab');
+    const pr = phone.getBoundingClientRect();
+    const sr = slab.getBoundingClientRect();
+    callout.innerHTML = '这圈直角白底 = Dialog 窗口默认 <b>windowBackground</b>（面板四周外扩 16dp / 24dp）';
+    callout.classList.add('show', 'top');
+    const cw = callout.offsetWidth;
+    const left = Math.min(Math.max(8, (sr.left - pr.left) + (sr.width - cw) / 2), pr.width - cw - 8);
+    callout.style.left = left + 'px';
+    callout.style.top = Math.max(52, (sr.top - pr.top) - callout.offsetHeight - 10) + 'px';
+  }
+
+  function updateBanner() {
+    banner.className = 'banner' + (mode === 'bug' ? ' bug' : (mode === 'b' || mode === 'c') ? ' rec' : '');
+    banner.innerHTML = mode === 'c'
+      ? '<b>方案 C：</b>透明窗口 + 自绘遮罩，面板改为贴着右侧、四周留白的竖向浮岛：从右侧滑入，最大圆角 26dp，上下几乎占满屏高，11 种语言可一屏看全。左侧留出约 60dp 的变暗页面做上下文提示。'
+      : mode === 'bug'
+      ? '<b>现状（BUG）：</b>弹窗窗口没有透明化，露出直角白底；面板半透明笔刷下面也垫着白色，深色模式下则是一块突兀的深色板。'
+      : mode === 'a'
+        ? '<b>方案 A：</b>Dialog 窗口背景设为透明 + 关闭系统 dim + 自绘全屏暗色遮罩，面板恢复纯毛玻璃质感。只改 <code>V19SheetDialog</code> 一处，6 个调用点全部生效。'
+        : '<b>方案 B（推荐）：</b>同样的透明窗口 + 自绘遮罩，弹窗形态改为底部浮岛抽屉：从底部滑入、顶部抓条、大圆角，长列表（11 种语言 / 几百个模型）滚动更顺手。API 不变，6 个调用点自动升级。';
+  }
+
+  document.querySelectorAll('.mode[data-mode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      mode = btn.dataset.mode;
+      document.querySelectorAll('.mode[data-mode]').forEach(b => b.classList.toggle('on', b === btn));
+      updateBanner();
+      // 如果弹窗开着，切换后立刻以新模式重开，方便对比
+      if (overlay.classList.contains('show')) open();
+    });
+  });
+  document.getElementById('btnTheme').addEventListener('click', () => {
+    const dark = phone.classList.toggle('dark');
+    document.getElementById('btnTheme').textContent = dark ? '☀️ 浅色' : '🌙 深色';
+    if (overlay.classList.contains('show')) requestAnimationFrame(positionCallout);
+  });
+
+  document.getElementById('openLink').addEventListener('click', open);
+  document.getElementById('quickChips').addEventListener('click', e => {
+    const chip = e.target.closest('[data-lang]');
+    if (chip) { lang = chip.dataset.lang; renderChips(); }
+  });
+  overlay.addEventListener('click', e => {
+    if (e.target.closest('[data-pick]')) {
+      lang = e.target.closest('[data-pick]').dataset.pick;
+      renderChips();
+      close();
+      return;
+    }
+    if (e.target.closest('.close') || e.target.classList.contains('scrim') || e.target.classList.contains('sheet-scrim') || e.target.classList.contains('side-scrim') || e.target.classList.contains('center-wrap')) {
+      close();
+      return;
+    }
+    // 点面板空白处不关闭
+  });
+  window.addEventListener('resize', positionCallout);
+
+  renderChips();
+  updateBanner();
+
+  // 方便直接截图 / 分享指定模式：?open=bug | a | b
+  const auto = new URLSearchParams(location.search).get('open');
+  if (auto && ['bug', 'a', 'b', 'c'].includes(auto)) {
+    mode = auto;
+    document.querySelectorAll('.mode[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+    updateBanner();
+    open();
+  }
+})();
+</script>
+</body>
+</html>

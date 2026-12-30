@@ -2,8 +2,6 @@ package com.hwb.aianswerer.ui.pages
 
 import android.content.Intent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,15 +9,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,15 +43,16 @@ import com.hwb.aianswerer.R
 import com.hwb.aianswerer.ui.components.SegmentOption
 import com.hwb.aianswerer.ui.components.V19SegmentedBar
 import com.hwb.aianswerer.ui.components.hairlineBorder
-import com.hwb.aianswerer.ui.components.solidCardSurface
-import com.hwb.aianswerer.ui.icons.LocalIcons
 import com.hwb.aianswerer.ui.navigation.CollapsingTopAppBar
+import com.hwb.aianswerer.ui.navigation.LocalSubTabEntrance
 import com.hwb.aianswerer.ui.navigation.LocalTabPageActive
 import com.hwb.aianswerer.ui.navigation.LocalTopBarBackdrop
-import com.hwb.aianswerer.ui.navigation.collapsingTopBarNestedScroll
 import com.hwb.aianswerer.ui.navigation.layerBackdropIfNotNull
 import com.hwb.aianswerer.ui.navigation.rememberCollapsingTopBarState
+import com.hwb.aianswerer.ui.navigation.SubTabEntranceSpec
+import com.hwb.aianswerer.ui.navigation.rememberSubTabEntranceState
 import com.hwb.aianswerer.ui.navigation.tabEntrance
+import com.hwb.aianswerer.ui.pages.settings.AboutEntryButton
 import com.hwb.aianswerer.ui.pages.settings.SettingsAdvancedSegment
 import com.hwb.aianswerer.ui.pages.settings.SettingsDiagnosticsState
 import com.hwb.aianswerer.ui.pages.settings.SettingsFloatSegment
@@ -67,6 +64,7 @@ import com.hwb.aianswerer.ui.theme.DW
 import com.hwb.aianswerer.ui.theme.LH
 import com.hwb.aianswerer.ui.theme.Th
 import com.hwb.aianswerer.ui.theme.Themed
+import com.hwb.aianswerer.ui.theme.mix
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -81,11 +79,11 @@ import kotlinx.coroutines.flow.collectLatest
 @Preview(showSystemUi = true, showBackground = true, name = "设置 v1.9 — Dark")
 @Composable private fun SettingsDarkPreview() { Themed(DH) { SettingsPage(it) } }
 
-private enum class SettingsSegment(val label: String) {
-    FLOAT("悬浮窗"),
-    OUTPUT("呈现"),
-    THEME("外观"),
-    ADVANCED("进阶")
+private enum class SettingsSegment(val label: String, val blockCount: Int) {
+    OUTPUT("呈现", 2),
+    FLOAT("悬浮窗", 4),
+    THEME("外观", 2),
+    ADVANCED("进阶", 4)
 }
 
 // =============================================================================
@@ -104,7 +102,9 @@ fun SettingsPage(
     val pageActive = LocalTabPageActive.current
     val actionScope = rememberCoroutineScope()
 
-    var activeSegment by rememberSaveable { mutableStateOf(SettingsSegment.FLOAT) }
+    var activeSegment by rememberSaveable { mutableStateOf(SettingsSegment.OUTPUT) }
+    // 设置页区块是少量大卡片：单独用更慢、错峰更大的 Gentle 节奏，逐张从容落位。
+    val subTabAnim = rememberSubTabEntranceState(SubTabEntranceSpec.Gentle)
     var toastMsg by remember { mutableStateOf<String?>(null) }
     val diagnostics = remember { SettingsDiagnosticsState() }
     val sandbox = remember { SettingsSandboxState() }
@@ -144,7 +144,6 @@ fun SettingsPage(
             Column(
                 Modifier
                     .fillMaxSize()
-                    .collapsingTopBarNestedScroll(topBarState)
                     .verticalScroll(scrollState)
                     .padding(top = contentTopPadding, start = 16.dp, end = 16.dp, bottom = 36.dp + bottomInset),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -154,10 +153,15 @@ fun SettingsPage(
                     selected = activeSegment,
                     t = t,
                     usePrimaryContainer = true,
-                    onSelect = { activeSegment = it },
+                    onSelect = { segment ->
+                        // 切换分段时先同步复位入场时钟，新分段首帧即从上方开始依次滑入。
+                        if (segment != activeSegment) subTabAnim.prepare(segment.blockCount)
+                        activeSegment = segment
+                    },
                     modifier = Modifier.tabEntrance(1)
                 )
 
+                CompositionLocalProvider(LocalSubTabEntrance provides subTabAnim) {
                 when (activeSegment) {
                     SettingsSegment.FLOAT -> SettingsFloatSegment(
                         t = t,
@@ -187,6 +191,7 @@ fun SettingsPage(
                         onToast = { toastMsg = it }
                     )
                 }
+                }
             }
         }
 
@@ -198,22 +203,8 @@ fun SettingsPage(
             backdrop = topBackdrop,
             modifier = Modifier.align(Alignment.TopCenter).zIndex(10f),
             trailingAction = {
-                Box(
-                    Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(if (t.isLiquidGlass) t.solidCardSurface() else t.gt)
-                        .border(1.dp, if (t.isLiquidGlass) t.gb else t.hairlineBorder(), CircleShape)
-                        .clickable(onClick = onOpenAbout),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        LocalIcons.Info,
-                        contentDescription = "关于 FloatyAnswer",
-                        tint = t.ob,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                // 方案 A「光学 i」：主题蓝玻璃 + 双色圆头 i（见 AboutEntryButton.kt）
+                AboutEntryButton(t = t, onClick = onOpenAbout)
             }
         )
 
@@ -238,25 +229,14 @@ fun SettingsPage(
 internal fun Sep(t: Th) {
     if (t.isLiquidGlass) {
         // CY Liquid Glass 柔和光学虹彩分割细线
-        val sheen = if (t.isLight) {
-            listOf(
-                Color.Transparent,
-                Color(0x88FFFFFF),
-                t.p.copy(alpha = 0.24f),
-                Color(0x557CE2FF),
-                Color(0x88FFFFFF),
-                Color.Transparent
-            )
-        } else {
-            listOf(
-                Color.Transparent,
-                Color(0x28FFFFFF),
-                t.p.copy(alpha = 0.34f),
-                Color(0x3866D9FF),
-                Color(0x28FFFFFF),
-                Color.Transparent
-            )
-        }
+        val sheen = listOf(
+            Color.Transparent,
+            t.mix(Color(0x88FFFFFF), Color(0x28FFFFFF)),
+            t.p.copy(alpha = 0.24f + 0.10f * (1f - t.lightMix)),
+            t.mix(Color(0x557CE2FF), Color(0x3866D9FF)),
+            t.mix(Color(0x88FFFFFF), Color(0x28FFFFFF)),
+            Color.Transparent
+        )
         Box(
             Modifier
                 .fillMaxWidth()
@@ -273,3 +253,4 @@ internal fun Sep(t: Th) {
         )
     }
 }
+

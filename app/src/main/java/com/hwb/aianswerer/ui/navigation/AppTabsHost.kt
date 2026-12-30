@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -60,6 +61,7 @@ import com.hwb.aianswerer.ui.theme.Themed
 import com.hwb.aianswerer.ui.theme.rememberThemeBackdropDrawer
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
 private val TabBarHeight = 64.dp
@@ -106,7 +108,12 @@ internal fun AppTabsHost(
     selectedTab: AppTab,
     onSelectTab: (AppTab) -> Unit,
     coveredByDetail: Boolean = false,
-    content: @Composable (tab: AppTab, bottomInset: Dp) -> Unit
+    /**
+     * 非活动页面使用的静止调色板（通常是目标主题）。主题过渡期间只有当前可见页拿到逐帧渐变的 [t]，
+     * 其余常驻页保持这个稳定值，避免整棵页面树每帧重组导致掉帧。
+     */
+    restingTheme: Th = t,
+    content: @Composable (tab: AppTab, bottomInset: Dp, pageTheme: Th) -> Unit
 ) {
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -123,6 +130,7 @@ internal fun AppTabsHost(
     // 转场状态机：所有 from/to/progress/方向写入都发生在点击回调或 LaunchedEffect 中，
     // 组合阶段只读，不在 Composable 函数体里修改状态。
     val transition = remember { TabTransitionState(selectedTab) }
+    val swipeExclusions = remember { TabSwipeExclusions() }
     val mountedTabs = remember { mutableStateListOf(selectedTab) }
     val onSelectTabState = rememberUpdatedState(onSelectTab)
     val contentState = rememberUpdatedState(content)
@@ -137,8 +145,8 @@ internal fun AppTabsHost(
         }
     }
     // 稳定 lambda：页面不因 AppTabsHost 每次重组拿到新 content 实例而一起重组。
-    val stableContent: @Composable (AppTab, Dp) -> Unit = remember {
-        { tab, inset -> contentState.value(tab, inset) }
+    val stableContent: @Composable (AppTab, Dp, Th) -> Unit = remember {
+        { tab, inset, pageTheme -> contentState.value(tab, inset, pageTheme) }
     }
 
     // 外部 selectedTab 变化（返回键、对话框跳转、状态恢复）也走同一状态机。
@@ -156,12 +164,29 @@ internal fun AppTabsHost(
             transition.finish(plan)
             return@LaunchedEffect
         }
-        animate(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = tween(TAB_SLIDE_MILLIS, easing = TabSlideEasing)
-        ) { value, _ -> transition.onProgress(value, plan) }
+        val settle = plan.swipeSettle
+        val duration = settle?.durationMillis ?: TAB_SLIDE_MILLIS
+        if (duration > 0) {
+            animate(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = tween(duration, easing = settle ?: TabSlideEasing)
+            ) { value, _ -> transition.onProgress(value, plan) }
+        }
         transition.finish(plan)
+    }
+
+    // Compose neighbors outside the first drag frame when possible. Unplaced pages stay offscreen.
+    LaunchedEffect(selectedTab, inspection) {
+        if (inspection) return@LaunchedEffect
+        delay(240)
+        for (index in listOf(selectedTab.ordinal + 1, selectedTab.ordinal - 1)) {
+            val neighbor = AppTab.entries.getOrNull(index) ?: continue
+            if (neighbor in mountedTabs) continue
+            snapshotFlow { transition.isTransitioning }.first { !it }
+            if (neighbor !in mountedTabs) mountedTabs.add(neighbor)
+            delay(64)
+        }
     }
 
     // 仅当选中标签或已挂载集合变化时重建列表，避免每轮重组都 toList()。
@@ -234,6 +259,8 @@ internal fun AppTabsHost(
             constraints.maxHeight.toFloat().coerceAtLeast(1f)
         )
         val drawBackdropBg = rememberThemeBackdropDrawer(t)
+        // 用稳定的 State 传给各页，主题渐变期间底板绘制器每帧更换也不会让非活动页跟着重组
+        val drawBackdropBgState = rememberUpdatedState(drawBackdropBg)
 
         val stageWidthPx = constraints.maxWidth.toFloat()
         Box(Modifier.fillMaxSize()) {
@@ -241,8 +268,8 @@ internal fun AppTabsHost(
             // 而底板位于页面列表之外，不会随旧页面淡出。
             Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
                 Box(Modifier.fillMaxSize().drawBehind { drawBackdropBg(stageSize) })
-                // 页面层都用 graphicsLayer.translationX 平移，不会令外层 layerBackdrop 失效；
-                // 这里在绘制阶段订阅横移进度，让底部浮岛的采集条带随横移逐帧重录。
+                // 采集条带的显示列表引用各页的 RenderNode。逐帧更新页面层的 translationX
+                // 就能让采集结果跟随横移；页面放置或可见内容变化时仍走正常的绘制失效。
                 // 自定义 Layout：始终 measure 所有常驻页（复用布局缓存），只 place 当前页与
                 // 横移中可见的页面；未 place 的页面 isPlaced=false，自动退出焦点搜索并被释放 layer。
                 Layout(
@@ -252,6 +279,7 @@ internal fun AppTabsHost(
                                 val active = tab == selectedTab && tab == transition.currentTab
                                 TabPage(
                                     tab = tab,
+                                    t = if (active) t else restingTheme,
                                     active = active,
                                     pageInteractive = active && !coveredByDetail,
                                     isTarget = tab == transition.currentTab,
@@ -259,8 +287,9 @@ internal fun AppTabsHost(
                                         (!renderedOnce[0] && tab == selectedTab),
                                     topCaptureBounds = topCaptureBounds,
                                     stageSize = stageSize,
-                                    drawBackdropBg = drawBackdropBg,
+                                    drawBackdropBg = drawBackdropBgState,
                                     transition = transition,
+                                    swipeExclusions = swipeExclusions,
                                     widthPx = stageWidthPx,
                                     bottomInset = bottomInset,
                                     saveableStateHolder = saveableStateHolder,
@@ -269,7 +298,15 @@ internal fun AppTabsHost(
                             }
                         }
                     },
-                    modifier = Modifier.fillMaxSize().drawBehind { transition.backdropInvalidationKey() }
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .swipeBetweenTabs(
+                            transition = transition,
+                            exclusions = swipeExclusions,
+                            enabled = !inspection && !coveredByDetail,
+                            onReveal = { tab -> if (tab !in mountedTabs) mountedTabs.add(tab) },
+                            onCommit = { tab -> onSelectTabState.value(tab) }
+                        )
                 ) { measurables, constraints ->
                     val placeables = measurables.map { it.measure(constraints) }
                     layout(constraints.maxWidth, constraints.maxHeight) {
@@ -287,6 +324,7 @@ internal fun AppTabsHost(
                 onSelectTab = selectTab,
                 interactive = !coveredByDetail,
                 backdrop = backdrop,
+                swipeTransition = transition,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
@@ -304,24 +342,26 @@ internal fun AppTabsHost(
 @Composable
 private fun TabPage(
     tab: AppTab,
+    t: Th,
     active: Boolean,
     pageInteractive: Boolean,
     isTarget: Boolean,
     initialEntranceCompleted: Boolean,
     topCaptureBounds: IntRect?,
     stageSize: Size,
-    drawBackdropBg: DrawScope.(Size) -> Unit,
+    drawBackdropBg: State<DrawScope.(Size) -> Unit>,
     transition: TabTransitionState,
+    swipeExclusions: TabSwipeExclusions,
     widthPx: Float,
     bottomInset: Dp,
     saveableStateHolder: SaveableStateHolder,
-    content: @Composable (tab: AppTab, bottomInset: Dp) -> Unit
+    content: @Composable (tab: AppTab, bottomInset: Dp, pageTheme: Th) -> Unit
 ) {
     val topCaptureLayer = rememberGraphicsLayer().apply {
         compositingStrategy = CompositingStrategy.Offscreen
         clip = true
     }
-    val drawBgState = rememberUpdatedState(drawBackdropBg)
+    val drawBgState = drawBackdropBg
     val stageSizeState = rememberUpdatedState(stageSize)
     val topBackdropOnDraw = remember {
         // 标签模式下页面根节点是透明的：采集层里必须先补画主题背景（纯色或同相位流体光场）
@@ -342,7 +382,8 @@ private fun TabPage(
         TabEntranceState(
             itemCount = tab.entranceItemCount(),
             initialProgress = if (initialEntranceCompleted) 1f else 0f,
-            directionState = directionState
+            directionState = directionState,
+            skipAnimation = { transition.skipSectionEntrance(tab) }
         )
     }
     val firstActivationHandled = remember { booleanArrayOf(initialEntranceCompleted) }
@@ -352,6 +393,10 @@ private fun TabPage(
         if (!active) return@LaunchedEffect
         if (firstActivationHandled[0]) {
             firstActivationHandled[0] = false
+            return@LaunchedEffect
+        }
+        if (transition.skipSectionEntrance(tab)) {
+            entrance.clock.snapTo(1f)
             return@LaunchedEffect
         }
         val current = entrance.clock.value
@@ -390,10 +435,11 @@ private fun TabPage(
         CompositionLocalProvider(
             LocalTabPageActive provides pageInteractive,
             LocalTabEntrance provides entrance,
+            LocalTabSwipeExclusions provides swipeExclusions,
             LocalTopBarBackdrop provides topBackdrop
         ) {
             saveableStateHolder.SaveableStateProvider(tab.name) {
-                content(tab, bottomInset)
+                content(tab, bottomInset, t)
             }
         }
     }
@@ -407,7 +453,7 @@ private fun TabPage(
 private fun AppTabsHostPreview() {
     Themed(LH) { t ->
         var selected by remember { mutableStateOf(AppTab.HOME) }
-        AppTabsHost(t, selected, { selected = it }) { tab, bottomInset ->
+        AppTabsHost(t, selected, { selected = it }) { tab, bottomInset, _ ->
             Column(
                 Modifier.fillMaxSize().padding(
                     start = 24.dp, end = 24.dp, top = 72.dp, bottom = bottomInset

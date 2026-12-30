@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>截图模式下 VLM 行 · 排版 Demo</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 26px 18px 48px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #10141d;
+    color: #e7ecf5;
+    display: flex; flex-direction: column; align-items: center; gap: 18px;
+    min-height: 100vh;
+  }
+  .head { width: 100%; max-width: 1200px; display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between; }
+  .head h1 { margin: 0 0 6px; font-size: 19px; font-weight: 700; letter-spacing: .2px; }
+  .head p { margin: 0; font-size: 12.5px; line-height: 1.7; color: #98a3b8; max-width: 760px; }
+  .head p b { color: #d5deee; font-weight: 600; }
+  .tools { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tool {
+    border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.07); color: #dfe6f3;
+    border-radius: 999px; padding: 7px 14px; font-size: 12px; cursor: pointer; transition: background .15s;
+  }
+  .tool:hover { background: rgba(255,255,255,.13); }
+  .tool.on { background: #2f6fe0; border-color: #2f6fe0; color: #fff; }
+
+  .grid {
+    width: 100%; max-width: 1200px;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 22px;
+  }
+  .panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .panel-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .tag { font-size: 12.5px; font-weight: 700; letter-spacing: .3px; padding: 3px 10px; border-radius: 999px; background: rgba(255,255,255,.10); color: #cdd7ea; }
+  .tag.now { background: rgba(255,255,255,.08); color: #9aa6bc; }
+  .tag.rec { background: linear-gradient(135deg,#2f8f5b,#34b06a); color: #fff; }
+  .panel-note { font-size: 11.5px; color: #8d99af; line-height: 1.6; flex: 1 1 100%; }
+  .panel-note b { color: #c6d1e4; font-weight: 600; }
+
+  /* ── 舞台（手机 app 主题变量） ── */
+  .stage {
+    --bg-a: #EBF1F7; --bg-b: #DFEAFA; --bg-c: #BAD5F5;
+    --card-a: rgba(255,255,255,.72); --card-b: rgba(255,255,255,.54); --card-br: rgba(255,255,255,.74);
+    --card-shadow: 0 10px 24px rgba(29,53,87,.20);
+    --ob: #1C2025; --osv: #494D54; --p: #156CDD; --pc: #DCEBFF; --opc: #0A397A;
+    --to: #B8CAE2; --ok: #009B64;
+    --subtle: rgba(255,255,255,.44); --hairline: rgba(255,255,255,.72);
+    --seg-ind: rgba(255,255,255,.88); --seg-ind-br: rgba(255,255,255,.92);
+    --stripe-a: rgba(203,68,74,.30); --stripe-b: rgba(203,68,74,.12); --stripe-br: #cb444a;
+    background: linear-gradient(160deg, var(--bg-a) 0%, var(--bg-b) 55%, var(--bg-c) 100%);
+    border-radius: 26px; padding: 16px; transition: background .25s;
+  }
+  .stage.dark {
+    --bg-a: #050A13; --bg-b: #0D1B30; --bg-c: #1A3354;
+    --card-a: rgba(21,34,54,.68); --card-b: rgba(13,22,38,.52); --card-br: rgba(255,255,255,.22);
+    --card-shadow: 0 12px 26px rgba(0,0,0,.42);
+    --ob: #EAF0F7; --osv: #96A4B8; --p: #4C99F8; --pc: #152D4D; --opc: #DEEEFF;
+    --to: #334766; --ok: #2FD093;
+    --subtle: rgba(255,255,255,.08); --hairline: rgba(255,255,255,.22);
+    --seg-ind: rgba(27,46,75,.80); --seg-ind-br: rgba(255,255,255,.28);
+    --stripe-a: rgba(255,120,124,.34); --stripe-b: rgba(255,120,124,.12); --stripe-br: #ff787c;
+  }
+  .wrap { position: relative; }
+
+  /* ── 卡片：V19FlushCard 液态毛玻璃 ── */
+  .card {
+    position: relative; border-radius: 20px; overflow: hidden;
+    background: linear-gradient(180deg, var(--card-a), var(--card-b));
+    border: 1px solid var(--card-br);
+    box-shadow: var(--card-shadow);
+    color: var(--ob);
+  }
+  .card::before {
+    content: ""; position: absolute; left: 12%; right: 12%; top: 0; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,.85), transparent);
+    pointer-events: none;
+  }
+  .stage.dark .card::before { background: linear-gradient(90deg, transparent, rgba(255,255,255,.42), transparent); }
+  .card-pad { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+
+  .card-head { display: flex; align-items: center; gap: 8px; }
+  .step-no {
+    font-size: 10.5px; font-weight: 700; color: #fff; letter-spacing: .4px;
+    background: linear-gradient(135deg, var(--p), #297CEF); border-radius: 7px; padding: 2px 6px;
+  }
+  .step-title { font-size: 14.5px; font-weight: 700; color: var(--ob); }
+  .badge { font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: var(--subtle); color: var(--osv); }
+
+  /* ── 分段控件 V19SegmentedBar ── */
+  .seg { display: flex; padding: 3px; border-radius: 12px; background: var(--subtle); border: 1px solid var(--hairline); }
+  .opt {
+    flex: 1; min-width: 0; text-align: center; padding: 7px 4px; border-radius: 9px;
+    border: 1px solid transparent; color: var(--osv); cursor: pointer;
+    transition: background .18s, color .18s, border-color .18s;
+  }
+  .opt .l { display: block; font-size: 12.5px; font-weight: 600; line-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .opt .s { display: block; font-size: 10px; line-height: 14px; opacity: .86; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .opt.on { background: var(--seg-ind); border-color: var(--seg-ind-br); color: var(--p); }
+
+  .shot-group { display: flex; flex-direction: column; }
+
+  /* ── 行与文字 ── */
+  .row { display: flex; align-items: center; justify-content: space-between; }
+  .vlm-text { font-size: 12px; line-height: 17px; color: var(--osv); flex: 1; padding-right: 8px; }
+
+  /* ── 现状：Material3 标准 Switch（52dp 触控高度） ── */
+  .msw { flex: none; width: 52px; height: 52px; display: flex; align-items: center; justify-content: center; background: none; border: none; padding: 0; cursor: pointer; }
+  .msw-track { position: relative; width: 52px; height: 32px; border-radius: 16px; background: var(--to); transition: background .18s; }
+  .msw-thumb { position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.28); transition: transform .18s cubic-bezier(.3,1.3,.5,1); }
+  .msw[aria-checked="true"] .msw-track { background: var(--p); }
+  .msw[aria-checked="true"] .msw-thumb { transform: translateX(20px); }
+
+  /* ── 紧凑开关（方案 A / B）：轨道 40×24，热区仍保留 ≥44×28 ── */
+  .msw.compact { width: 44px; height: 32px; }
+  .msw.compact .msw-track { width: 40px; height: 24px; border-radius: 12px; }
+  .msw.compact .msw-thumb { top: 3px; left: 3px; width: 18px; height: 18px; }
+  .msw.compact[aria-checked="true"] .msw-thumb { transform: translateX(16px); }
+
+  /* ── 方案 B：内嵌提示条 ── */
+  .strip {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 4px 3px 4px 11px; border-radius: 12px;
+    background: var(--subtle); border: 1px solid var(--hairline);
+  }
+  .strip .msw.compact { height: 28px; }
+  .strip .vlm-text { padding-right: 0; }
+
+  /* ── 方案 C：与 Shizuku 分支同款 ToggleChip ── */
+  .chip {
+    flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    padding: 6px 10px; border-radius: 10px; cursor: pointer;
+    font-size: 11.5px; line-height: 16px; font-weight: 600;
+    background: var(--subtle); border: 1px solid var(--hairline); color: var(--ob);
+    font-family: inherit; transition: background .18s, border-color .18s, color .18s;
+  }
+  .chip .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--p); display: none; }
+  .chip.on { background: var(--pc); border-color: var(--p); color: var(--opc); }
+  .chip.on .dot { display: block; }
+  .chip-row .label { font-size: 12px; line-height: 17px; color: var(--osv); flex: 0 1 auto; padding-right: 0; }
+
+  /* ── 抽屉摘要条 ── */
+  .drawer {
+    display: flex; align-items: center; justify-content: space-between;
+    border-top: 1px solid var(--hairline); background: var(--subtle);
+    padding: 9px 14px; font-size: 11px; line-height: 15px; color: var(--osv);
+  }
+
+  /* ── 间距标注 ── */
+  .guide {
+    position: absolute; left: 2px; right: 2px; display: none; pointer-events: none; z-index: 3;
+    border-radius: 6px; border: 1px dashed var(--stripe-br);
+    background: repeating-linear-gradient(135deg, var(--stripe-a) 0 6px, var(--stripe-b) 6px 12px);
+  }
+  .guide span {
+    position: absolute; right: 5px; top: 50%; transform: translateY(-50%);
+    background: var(--stripe-br); color: #fff; font-size: 10px; line-height: 14px; font-weight: 700;
+    padding: 1px 6px; border-radius: 999px; white-space: nowrap;
+  }
+  .wrap.guides .guide { display: block; }
+
+  .stats { display: flex; flex-wrap: wrap; gap: 6px; }
+  .stat { font-size: 11px; padding: 4px 9px; border-radius: 8px; background: rgba(255,255,255,.06); color: #9eabc2; border: 1px solid rgba(255,255,255,.07); white-space: nowrap; }
+  .stat b { color: #eaf1ff; font-weight: 700; margin-left: 3px; }
+  .stat.hot b { color: #ff9a9d; }
+  .stat.good b { color: #7fe0a6; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <div>
+      <h1>「获取内容」卡片 · 截图模式下 VLM 行排版对比</h1>
+      <p>问题出在 <b>V19Switch 直接用 Material3 Switch：占位高度 52dp</b>（32dp 轨道居中，上下各空 10dp），再叠加卡片列间距 10dp 与内边距 14dp，导致「截图模式」分段条下方这行小字上下松散。点开关 / 切换「截图模式 · 屏幕读取」可交互，尺子按钮显示真实留白。</p>
+    </div>
+    <div class="tools">
+      <button class="tool on" id="btnGuides">📏 显示间距标注</button>
+      <button class="tool" id="btnTheme">🌙 切换深色</button>
+    </div>
+  </div>
+
+  <div class="grid" id="grid"></div>
+
+<script>
+(function () {
+  const VARIANTS = [
+    {
+      key: 'now', tag: '现状（对照）', tagCls: 'now',
+      note: '开关是 52dp 高的 Material3 Switch（32dp 轨道居中，上下各 10dp 空带），叠加上方 10dp 列间距与下方 14dp 卡片内边距，开关与文字并集后上下留白约 <b>20dp / 24dp</b>（只看文字本身约 27.5dp / 31.5dp），整块占 <b>76dp</b>。',
+      build: () => `
+        <div class="shot-group" style="gap:10px">
+          <div class="seg">
+            ${segOpt('截图模式', 'MediaProjection', true)}
+            ${segOpt('屏幕读取', '无障碍节点树', false)}
+          </div>
+          <div class="row vlm-row">
+            <span class="vlm-text">使用 VLM 视觉模型直传截图</span>
+            ${msw('standard', true)}
+          </div>
+        </div>`
+    },
+    {
+      key: 'a', tag: '方案 A · 紧凑化', tagCls: '',
+      note: '保留原行式结构：分段条与该行编为一组（组内间距 6dp），开关换 40×24 紧凑轨道（热区 44×32 不变）。总占位 76 → <b>52dp</b>，文字上下留白约 13.5dp / 21.5dp。',
+      build: () => `
+        <div class="shot-group" style="gap:6px">
+          <div class="seg">
+            ${segOpt('截图模式', 'MediaProjection', true)}
+            ${segOpt('屏幕读取', '无障碍节点树', false)}
+          </div>
+          <div class="row vlm-row">
+            <span class="vlm-text">使用 VLM 视觉模型直传截图</span>
+            ${msw('compact', true)}
+          </div>
+        </div>`
+    },
+    {
+      key: 'b', tag: '方案 B · 内嵌提示条', tagCls: '',
+      note: '把该行包进与「正在并行检测…」同款的 subtleSurface 圆角条，和分段条组成一个视觉组；轨道 40×24。层次更清楚，总占位 <b>60dp</b>（比现状少 16dp，观感更整）。',
+      build: () => `
+        <div class="shot-group" style="gap:8px">
+          <div class="seg">
+            ${segOpt('截图模式', 'MediaProjection', true)}
+            ${segOpt('屏幕读取', '无障碍节点树', false)}
+          </div>
+          <div class="strip vlm-row">
+            <span class="vlm-text">使用 VLM 视觉模型直传截图</span>
+            ${msw('compact', true)}
+          </div>
+        </div>`
+    },
+    {
+      key: 'c', tag: '方案 C · 与 Shizuku 分支统一', tagCls: 'rec',
+      note: '<b>推荐</b>。Shizuku 分支里「读屏降级 / 静默直截」都是「左标签 + 右侧紧凑控件」；截图分支改用同款 V19ToggleChip「直传截图」，不再出现突兀的 Material 大开关。总占位 <b>52dp</b>（比现状少 24dp），两分支风格一致。',
+      build: () => `
+        <div class="shot-group" style="gap:8px">
+          <div class="seg">
+            ${segOpt('截图模式', 'MediaProjection', true)}
+            ${segOpt('屏幕读取', '无障碍节点树', false)}
+          </div>
+          <div class="row vlm-chiprow vlm-row">
+            <span class="label vlm-text">VLM 视觉模型</span>
+            <button class="chip on" type="button" aria-pressed="true"><span class="dot"></span>直传截图</button>
+          </div>
+        </div>`
+    }
+  ];
+
+  function segOpt(label, sub, on) {
+    return `<div class="opt${on ? ' on' : ''}" data-opt><span class="l">${label}</span><span class="s">${sub}</span></div>`;
+  }
+  function msw(kind, on) {
+    return `<button class="msw ${kind}" type="button" role="switch" aria-checked="${on}"><span class="msw-track"><span class="msw-thumb"></span></span></button>`;
+  }
+
+  const grid = document.getElementById('grid');
+  VARIANTS.forEach(v => {
+    const panel = document.createElement('div');
+    panel.className = 'panel';
+    panel.innerHTML = `
+      <div class="panel-head">
+        <span class="tag ${v.tagCls}">${v.tag}</span>
+        ${v.tagCls === 'rec' ? '' : ''}
+        <span class="panel-note">${v.note}</span>
+      </div>
+      <div class="stage">
+        <div class="wrap guides" data-variant="${v.key}">
+          <div class="guide g-top"><span></span></div>
+          <div class="guide g-bot"><span></span></div>
+          <div class="card">
+            <div class="card-pad">
+              <div class="card-head">
+                <span class="step-no">01</span>
+                <span class="step-title">获取内容</span>
+                <span class="badge">默认通道</span>
+              </div>
+              <div class="branch">${v.build()}</div>
+            </div>
+            <div class="drawer"><span>识别区域：全屏 · 题型 (5/5) · 降级策略</span><span>▾</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="stats">
+        <span class="stat hot">上方留白<b data-m="top">–</b></span>
+        <span class="stat">行高<b data-m="row">–</b></span>
+        <span class="stat hot">下方留白<b data-m="bot">–</b></span>
+        <span class="stat good">总占位<b data-m="total">–</b></span>
+      </div>`;
+    grid.appendChild(panel);
+  });
+
+  // ── 交互：开关 / chip ──
+  grid.addEventListener('click', e => {
+    const sw = e.target.closest('.msw');
+    if (sw) { sw.setAttribute('aria-checked', sw.getAttribute('aria-checked') === 'true' ? 'false' : 'true'); return; }
+    const chip = e.target.closest('.chip');
+    if (chip) {
+      const on = !chip.classList.contains('on');
+      chip.classList.toggle('on', on);
+      chip.setAttribute('aria-pressed', String(on));
+      return;
+    }
+    const opt = e.target.closest('[data-opt]');
+    if (opt) {
+      const seg = opt.closest('.seg');
+      seg.querySelectorAll('[data-opt]').forEach(o => o.classList.toggle('on', o === opt));
+      const branch = seg.closest('.branch');
+      const isA11y = opt.querySelector('.l').textContent.includes('屏幕读取');
+      branch.querySelectorAll('.vlm-row').forEach(r => { r.style.display = isA11y ? 'none' : ''; });
+      branch.querySelectorAll('.shot-group').forEach(g => { g.style.display = isA11y ? 'none' : ''; });
+      requestAnimationFrame(measureAll);
+    }
+  });
+
+  // ── 量距 ──
+  function measureAll() {
+    document.querySelectorAll('[data-variant]').forEach(wrap => {
+      const stage = wrap.closest('.stage');
+      const seg = wrap.querySelector('.seg');
+      const row = wrap.querySelector('.vlm-row');
+      const drawer = wrap.querySelector('.drawer');
+      const panel = wrap.closest('.panel');
+      const hidden = !row || row.offsetParent === null || getComputedStyle(row).display === 'none' || (row.closest('.shot-group') && row.closest('.shot-group').style.display === 'none');
+      const gTop = wrap.querySelector('.g-top'), gBot = wrap.querySelector('.g-bot');
+      const setStat = (k, txt) => { const el = panel.querySelector('[data-m="' + k + '"]'); if (el) el.textContent = txt; };
+      if (hidden) {
+        gTop.style.display = gBot.style.display = 'none';
+        ['top', 'row', 'bot', 'total'].forEach(k => setStat(k, '–'));
+        return;
+      }
+      gTop.style.display = gBot.style.display = '';
+      const wr = wrap.getBoundingClientRect();
+      const t = w => (w - wr.top);
+      const segB = t(seg.getBoundingClientRect().bottom);
+      const rowR = row.getBoundingClientRect();
+      const txt = row.querySelector('.vlm-text').getBoundingClientRect();
+      const ctrl = row.querySelector('.msw-track, .chip').getBoundingClientRect();
+      const dr = drawer.getBoundingClientRect();
+      // 视觉内容区 = 文字行与右侧控件的并集
+      const cTop = Math.min(txt.top, ctrl.top);
+      const cBot = Math.max(txt.bottom, ctrl.bottom);
+      const top = cTop - seg.getBoundingClientRect().bottom;
+      const bot = dr.top - cBot;
+      const fmt = n => n.toFixed(1).replace(/\.0$/, '') + 'dp';
+      gTop.style.top = segB + 'px'; gTop.style.height = Math.max(0, top) + 'px';
+      gTop.querySelector('span').textContent = fmt(top);
+      gBot.style.top = (cBot - wr.top) + 'px'; gBot.style.height = Math.max(0, bot) + 'px';
+      gBot.querySelector('span').textContent = fmt(bot);
+      setStat('top', fmt(top));
+      setStat('row', fmt(rowR.height));
+      setStat('bot', fmt(bot));
+      setStat('total', fmt(dr.top - seg.getBoundingClientRect().bottom));
+    });
+  }
+
+  // ── 工具按钮 ──
+  const btnGuides = document.getElementById('btnGuides');
+  btnGuides.addEventListener('click', () => {
+    const on = !btnGuides.classList.contains('on');
+    btnGuides.classList.toggle('on', on);
+    btnGuides.textContent = (on ? '📏 显示间距标注' : '📏 显示间距标注（关）');
+    document.querySelectorAll('.wrap').forEach(w => w.classList.toggle('guides', on));
+  });
+  const btnTheme = document.getElementById('btnTheme');
+  btnTheme.addEventListener('click', () => {
+    const dark = !document.querySelector('.stage').classList.contains('dark');
+    document.querySelectorAll('.stage').forEach(s => s.classList.toggle('dark', dark));
+    btnTheme.textContent = dark ? '☀️ 切换浅色' : '🌙 切换深色';
+  });
+
+  window.addEventListener('resize', measureAll);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(measureAll);
+  requestAnimationFrame(measureAll);
+})();
+</script>
+</body>
+</html>

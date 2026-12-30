@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>深浅色切换 Demo · 柔和过渡 + 点击动效</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    font-family: system-ui, -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    background: #20242b;
+    color: #e7ebf2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 28px 16px 48px;
+    gap: 22px;
+  }
+  .demo-head { text-align: center; max-width: 560px; }
+  .demo-head h1 { font-size: 18px; font-weight: 650; margin: 0 0 6px; letter-spacing: .2px; }
+  .demo-head p { font-size: 12.5px; line-height: 1.7; color: #9aa5b5; margin: 0; }
+  .demo-head b { color: #c9d4e5; font-weight: 600; }
+
+  /* ============ 手机外壳 ============ */
+  .phone-shell {
+    width: 372px;
+    max-width: 100%;
+    padding: 10px;
+    border-radius: 46px;
+    background: linear-gradient(160deg, #3a3f49, #14171c);
+    box-shadow: 0 30px 70px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.12);
+  }
+  .phone {
+    position: relative;
+    border-radius: 37px;
+    overflow: hidden;
+    isolation: isolate;
+    --dur: 520ms;
+    --ease: cubic-bezier(.4, 0, .2, 1);
+    height: 640px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ============ 主题色板（与 ThemePreset.kt 一致） ============ */
+  .phone[data-theme="light"] {
+    --bg1: #EBF1F7; --bg2: #DFEAFA; --bg3: #BAD5F5; --bg4: #E4EEF8; --bg5: #D0E3F7;
+    --p: #156CDD; --pe: #297CEF; --pc: #DCEBFF; --opc: #0A397A;
+    --ob: #1C2025; --osv: #494D54;
+    --gt: rgba(255,255,255,.72); --gb: rgba(255,255,255,.74); --gdp: rgba(255,255,255,.54);
+    --card-bg: rgba(255,255,255,.62);
+    --hairline: rgba(255,255,255,.86);
+    --track: rgba(28,32,37,.12);
+    --knob: #ffffff;
+  }
+  .phone[data-theme="dark"] {
+    --bg1: #050A13; --bg2: #0D1B30; --bg3: #1A3354; --bg4: #0F1D32; --bg5: #070B12;
+    --p: #4C99F8; --pe: #6BB8FF; --pc: #152D4D; --opc: #DEEEFF;
+    --ob: #EAF0F7; --osv: #96A4B8;
+    --gt: rgba(21,34,54,.68); --gb: rgba(255,255,255,.22); --gdp: rgba(13,22,38,.52);
+    --card-bg: rgba(16,27,46,.56);
+    --hairline: rgba(255,255,255,.10);
+    --track: rgba(234,240,247,.16);
+    --knob: #ffffff;
+  }
+
+  /* 背景：两层底板交叉淡入淡出（柔和不刺眼） */
+  .bg { position: absolute; inset: 0; z-index: 0; opacity: 1; transition: opacity var(--dur) var(--ease); }
+  .bg-light {
+    background:
+      radial-gradient(120% 85% at 86% 22%, rgba(115,162,221,.59) 0%, rgba(181,213,246,.22) 38%, transparent 68%),
+      radial-gradient(95% 75% at 16% 12%, rgba(255,255,255,.72) 0%, rgba(255,255,255,.20) 40%, transparent 70%),
+      radial-gradient(105% 90% at 18% 84%, rgba(146,190,242,.40) 0%, rgba(208,227,247,.12) 42%, transparent 72%),
+      linear-gradient(135deg, #EBF1F7 0%, #DFEAFA 25%, #BAD5F5 50%, #E4EEF8 75%, #D0E3F7 100%);
+  }
+  .bg-dark {
+    background:
+      radial-gradient(120% 85% at 84% 22%, rgba(52,87,128,.58) 0%, rgba(16,32,56,.23) 40%, transparent 68%),
+      radial-gradient(100% 85% at 20% 82%, rgba(33,66,107,.32) 0%, rgba(13,27,48,.11) 42%, transparent 70%),
+      linear-gradient(135deg, #050A13 0%, #0D1B30 25%, #1A3354 50%, #0F1D32 75%, #070B12 100%);
+  }
+  .phone[data-theme="light"] .bg-dark { opacity: 0; }
+  .phone[data-theme="dark"] .bg-light { opacity: 0; }
+
+  .screen { position: relative; z-index: 1; height: 100%; padding: 26px 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+
+  /* 所有跟随主题的颜色统一柔和过渡 */
+  .themed, .screen, .screen * {
+    transition:
+      color var(--dur) var(--ease),
+      background-color var(--dur) var(--ease),
+      border-color var(--dur) var(--ease),
+      box-shadow var(--dur) var(--ease);
+  }
+
+  .status-row { display: flex; justify-content: space-between; align-items: center; padding: 0 6px; font-size: 12px; font-weight: 600; color: var(--ob); }
+  .status-icons { display: flex; gap: 5px; align-items: center; }
+  .status-icons i { display: block; width: 14px; height: 8px; border-radius: 2px; background: var(--ob); opacity: .8; }
+  .status-icons i:first-child { width: 12px; height: 12px; border-radius: 50%; }
+
+  .page-title { padding: 2px 6px 0; font-size: 24px; font-weight: 700; color: var(--ob); letter-spacing: -.2px; }
+
+  /* ============ 卡片 ============ */
+  .card {
+    border-radius: 22px;
+    padding: 14px;
+    background: var(--gt);
+    border: 1px solid var(--gb);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 10px 26px rgba(10, 25, 50, .08);
+  }
+  .phone[data-theme="dark"] .card { box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 12px 26px rgba(0, 0, 0, .35); }
+  .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .card-title { font-size: 13.5px; font-weight: 700; color: var(--ob); }
+  .badge {
+    font-size: 9.5px; font-weight: 700; letter-spacing: .2px; padding: 3px 8px; border-radius: 999px;
+    color: var(--p); background: var(--pc); border: 1px solid var(--gb);
+  }
+
+  /* ============ 浅色 / 深色模式卡片 ============ */
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .mode-card {
+    position: relative;
+    border-radius: 18px;
+    padding: 8px;
+    background: var(--card-bg);
+    box-shadow: inset 0 0 0 1px var(--hairline);
+    cursor: pointer;
+    user-select: none;
+    will-change: transform;
+    transition:
+      transform 340ms cubic-bezier(.3, 1.55, .5, 1),
+      box-shadow 240ms var(--ease),
+      background-color var(--dur) var(--ease);
+  }
+  .mode-card.pressed {
+    transform: scale(.955);
+    transition:
+      transform 90ms cubic-bezier(.2, .7, .3, 1),
+      box-shadow 240ms var(--ease),
+      background-color var(--dur) var(--ease);
+  }
+  .mode-card.selected { box-shadow: inset 0 0 0 2px var(--p); }
+
+  .mode-meta { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; padding: 0 2px; gap: 4px; }
+  .mode-name { font-size: 13px; font-weight: 700; color: var(--ob); line-height: 1.2; transition: color 220ms var(--ease); }
+  .mode-card.selected .mode-name { color: var(--p); }
+  .mode-desc { font-size: 9.5px; color: var(--osv); margin-top: 2px; white-space: nowrap; letter-spacing: 0; }
+
+  .radio {
+    flex: none; width: 20px; height: 20px; border-radius: 50%;
+    display: grid; place-items: center;
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px rgba(128,138,152,.45);
+    transition: background-color 220ms var(--ease), box-shadow 220ms var(--ease);
+  }
+  @keyframes radioPop {
+    0%   { transform: scale(.7); }
+    60%  { transform: scale(1.08); }
+    100% { transform: scale(1); }
+  }
+  .mode-card.selected .radio {
+    background: var(--p); box-shadow: inset 0 0 0 1.5px transparent;
+    animation: radioPop 320ms cubic-bezier(.3, 1.35, .5, 1) both;
+  }
+  .radio svg { width: 12px; height: 12px; display: block; overflow: visible; }
+  .tick-path {
+    fill: none; stroke: #fff; stroke-width: 2.1;
+    stroke-linecap: round; stroke-linejoin: round;
+    stroke-dasharray: 1; stroke-dashoffset: 1;
+    transition: stroke-dashoffset 140ms var(--ease);
+  }
+  /* 选中：圆点先弹入填色，稍等片刻后 ✓ 沿着笔画描出来 */
+  .mode-card.selected .tick-path {
+    stroke-dashoffset: 0;
+    transition: stroke-dashoffset 300ms cubic-bezier(.35, 0, .2, 1) 110ms;
+  }
+
+  /* 预览缩略图：固定展示各自主题，不随当前主题变化 */
+  .stage {
+    border-radius: 13px; padding: 8px; height: 118px; overflow: hidden;
+    display: flex; flex-direction: column; gap: 6px;
+    filter: saturate(.92) brightness(.93);
+    transition: filter 260ms var(--ease);
+  }
+  .mode-card.selected .stage { filter: saturate(1) brightness(1); }
+  .stage.light {
+    --s-bg1: #EBF1F7; --s-bg3: #BAD5F5; --s-bg5: #D0E3F7;
+    --s-p: #156CDD; --s-pe: #297CEF; --s-ob: #1C2025;
+    --s-gt: rgba(255,255,255,.72); --s-gb: rgba(255,255,255,.74); --s-gdp: rgba(255,255,255,.54);
+    border: 0.75px solid rgba(255,255,255,.7);
+    background:
+      radial-gradient(95% 80% at 80% 24%, rgba(110,162,224,.73) 0%, rgba(181,213,246,.25) 44%, transparent 72%),
+      radial-gradient(70% 60% at 22% 75%, rgba(255,255,255,.8) 0%, transparent 70%),
+      linear-gradient(135deg, #EBF1F7 0%, #BAD5F5 52%, #D0E3F7 100%);
+  }
+  .stage.dark {
+    --s-bg1: #050A13; --s-bg3: #1A3354; --s-bg5: #070B12;
+    --s-p: #4C99F8; --s-pe: #6BB8FF; --s-ob: #EAF0F7;
+    --s-gt: rgba(21,34,54,.68); --s-gb: rgba(255,255,255,.22); --s-gdp: rgba(13,22,38,.52);
+    border: 0.75px solid rgba(255,255,255,.16);
+    background:
+      radial-gradient(95% 80% at 80% 24%, rgba(58,102,153,.67) 0%, rgba(21,44,76,.22) 44%, transparent 72%),
+      radial-gradient(70% 60% at 22% 75%, rgba(107,184,255,.27) 0%, transparent 72%),
+      linear-gradient(135deg, #050A13 0%, #1A3354 52%, #070B12 100%);
+  }
+  .s-topbar {
+    height: 24px; border-radius: 9px; padding: 0 7px; flex: none;
+    display: flex; align-items: center; justify-content: space-between;
+    background: linear-gradient(90deg, var(--s-p), var(--s-pe));
+    box-shadow: inset 0 0 0 0.75px rgba(255,255,255,.42);
+  }
+  .s-topbar .l1 { width: 44px; height: 4.5px; border-radius: 99px; background: rgba(255,255,255,.9); }
+  .s-topbar .l2 { width: 15px; height: 8px; border-radius: 99px; background: rgba(255,255,255,.28); }
+  .s-panel {
+    flex: 1; border-radius: 10px; padding: 6px 7px;
+    display: flex; flex-direction: column; justify-content: space-between;
+    background: linear-gradient(180deg, var(--s-gt), var(--s-gdp));
+    box-shadow: inset 0 0 0 1px var(--s-gb);
+  }
+  .s-row { display: flex; justify-content: space-between; align-items: center; }
+  .s-lines { display: flex; flex-direction: column; gap: 3px; }
+  .s-line { height: 4px; border-radius: 99px; background: var(--s-ob); opacity: .3; }
+  .s-line.small { opacity: .14; height: 3px; }
+  .s-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--s-p); opacity: .85; box-shadow: inset 0 0 0 .75px rgba(255,255,255,.65); }
+  .s-shimmer { height: 1px; background: linear-gradient(90deg, transparent, var(--s-p), rgba(255,255,255,.85), transparent); opacity: .55; }
+  .s-pill {
+    align-self: center; width: 74%; height: 12px; border-radius: 99px; padding: 0 5px;
+    display: flex; align-items: center;
+    background: var(--s-gt); box-shadow: inset 0 0 0 .75px var(--s-gb);
+  }
+  .s-pill i { display: block; width: 18px; height: 6px; border-radius: 99px; background: var(--s-p); opacity: .35; }
+
+  .divider { height: 1px; margin: 12px 0 4px; background: var(--hairline); opacity: .9; }
+
+  /* ============ 开关行 ============ */
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 7px 2px; }
+  .row-title { font-size: 13px; font-weight: 600; color: var(--ob); }
+  .row-sub { font-size: 10.5px; color: var(--osv); margin-top: 2px; line-height: 1.35; }
+  .switch {
+    flex: none; width: 46px; height: 27px; border-radius: 99px; position: relative; cursor: pointer;
+    background: var(--track);
+    transition: background-color 240ms var(--ease);
+  }
+  .switch.on { background: var(--p); }
+  .switch .knob {
+    position: absolute; top: 3px; left: 3px; width: 21px; height: 21px; border-radius: 50%;
+    background: var(--knob); box-shadow: 0 2px 5px rgba(0,0,0,.22);
+    transition: transform 300ms cubic-bezier(.34, 1.5, .5, 1);
+  }
+  .switch.on .knob { transform: translateX(19px); }
+
+  .hint { margin-top: auto; text-align: center; font-size: 10.5px; color: var(--osv); opacity: .85; padding-bottom: 2px; }
+
+  /* ============ 控制区 ============ */
+  .controls {
+    width: 372px; max-width: 100%;
+    background: #181b21; border: 1px solid #2a2f38; border-radius: 18px; padding: 14px 16px;
+    display: flex; flex-direction: column; gap: 12px; font-size: 12.5px;
+  }
+  .ctl-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .ctl-label { color: #9aa5b5; }
+  .seg { display: flex; background: #22262e; border-radius: 12px; padding: 3px; gap: 2px; }
+  .seg button {
+    border: 0; background: transparent; color: #9aa5b5; font: inherit; font-size: 12px;
+    padding: 6px 12px; border-radius: 9px; cursor: pointer;
+  }
+  .seg button.active { background: #3a4150; color: #fff; font-weight: 600; }
+  .chk { display: flex; align-items: center; gap: 8px; cursor: pointer; color: #c9d4e5; user-select: none; }
+  .chk input { accent-color: #4C99F8; width: 15px; height: 15px; }
+  .legend { color: #7f8a9b; line-height: 1.7; font-size: 12px; border-top: 1px solid #262b33; padding-top: 10px; }
+  .legend b { color: #c9d4e5; }
+</style>
+</head>
+<body>
+  <div class="demo-head">
+    <h1>深浅色切换 Demo</h1>
+    <p><b>① 画面过渡</b>：点击手机里的「浅色 / 深色」卡片，整屏底色、玻璃卡片、文字与主色一起柔和渐变（非圆扩散、非闪烁）。<br><b>② 点击动效</b>：卡片按下轻微回弹缩小，松手弹回；选中时圆点填色弹入、✓ 沿笔画描出，预览图由暗到亮，名字变主色。</p>
+  </div>
+
+  <div class="phone-shell">
+    <div class="phone" id="phone" data-theme="light">
+      <div class="bg bg-light"></div>
+      <div class="bg bg-dark"></div>
+
+      <div class="screen">
+        <div class="status-row">
+          <span>9:41</span>
+          <span class="status-icons"><i></i><i></i><i></i></span>
+        </div>
+        <div class="page-title">外观</div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">液态玻璃外观</span>
+            <span class="badge">Liquid Glass</span>
+          </div>
+
+          <div class="modes">
+            <div class="mode-card selected" data-mode="light" role="button" aria-pressed="true">
+              <div class="stage light">
+                <div class="s-topbar"><span class="l1"></span><span class="l2"></span></div>
+                <div class="s-panel">
+                  <div class="s-row">
+                    <div class="s-lines">
+                      <span class="s-line" style="width:48px"></span>
+                      <span class="s-line small" style="width:32px"></span>
+                    </div>
+                    <span class="s-dot"></span>
+                  </div>
+                  <div class="s-shimmer"></div>
+                  <span class="s-line small" style="width:40px"></span>
+                </div>
+                <div class="s-pill"><i></i></div>
+              </div>
+              <div class="mode-meta">
+                <div>
+                  <div class="mode-name">浅色</div>
+                  <div class="mode-desc">透亮白玻 · 冰蓝柔光</div>
+                </div>
+                <span class="radio"><svg viewBox="0 0 16 16" aria-hidden="true"><polyline class="tick-path" pathLength="1" points="3.8,8.4 6.8,11.3 12.3,5.2"/></svg></span>
+              </div>
+            </div>
+
+            <div class="mode-card" data-mode="dark" role="button" aria-pressed="false">
+              <div class="stage dark">
+                <div class="s-topbar"><span class="l1"></span><span class="l2"></span></div>
+                <div class="s-panel">
+                  <div class="s-row">
+                    <div class="s-lines">
+                      <span class="s-line" style="width:48px"></span>
+                      <span class="s-line small" style="width:32px"></span>
+                    </div>
+                    <span class="s-dot"></span>
+                  </div>
+                  <div class="s-shimmer"></div>
+                  <span class="s-line small" style="width:40px"></span>
+                </div>
+                <div class="s-pill"><i></i></div>
+              </div>
+              <div class="mode-meta">
+                <div>
+                  <div class="mode-name">深色</div>
+                  <div class="mode-desc">深海晶玻 · 渊蓝柔光</div>
+                </div>
+                <span class="radio"><svg viewBox="0 0 16 16" aria-hidden="true"><polyline class="tick-path" pathLength="1" points="3.8,8.4 6.8,11.3 12.3,5.2"/></svg></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="divider"></div>
+          <div class="row">
+            <div>
+              <div class="row-title">跟随系统深浅色</div>
+              <div class="row-sub" id="followSub">已手动锁定为浅色外观</div>
+            </div>
+            <div class="switch" id="followSwitch" role="switch" aria-checked="false"><span class="knob"></span></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head" style="margin-bottom:2px">
+            <span class="card-title">返回手势</span>
+          </div>
+          <div class="row">
+            <div>
+              <div class="row-title">预测性返回动画</div>
+              <div class="row-sub">返回时页面跟手移动，可用系统返回手势预览上一页</div>
+            </div>
+            <div class="switch on" id="gestureSwitch" role="switch" aria-checked="true"><span class="knob"></span></div>
+          </div>
+        </div>
+
+        <div class="hint">点击上方卡片切换浅色 / 深色</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="ctl-row">
+      <span class="ctl-label">过渡时长</span>
+      <div class="seg" id="durSeg">
+        <button data-ms="380">380ms 利落</button>
+        <button data-ms="520" class="active">520ms 柔和</button>
+        <button data-ms="700">700ms 更慢</button>
+      </div>
+    </div>
+    <label class="chk"><input type="checkbox" id="instantChk"> 对比：无过渡（直接切换，就是现在的效果）</label>
+    <div class="legend">
+      <b>调参提示</b>：时长只影响 ① 的画面过渡；② 的按压回弹（约 90ms 压下 / 340ms 回弹）与打勾（圆点 320ms 弹入 + ✓ 300ms 描出）保持固定手感，不随滑块变慢。
+    </div>
+  </div>
+
+<script>
+(function () {
+  var phone = document.getElementById('phone');
+  var cards = Array.prototype.slice.call(document.querySelectorAll('.mode-card'));
+  var followSwitch = document.getElementById('followSwitch');
+  var followSub = document.getElementById('followSub');
+  var gestureSwitch = document.getElementById('gestureSwitch');
+  var instantChk = document.getElementById('instantChk');
+  var durSeg = document.getElementById('durSeg');
+  var mql = window.matchMedia('(prefers-color-scheme: dark)');
+
+  var state = { mode: 'light', follow: false, duration: 520 };
+
+  function applyDuration() {
+    phone.style.setProperty('--dur', (instantChk.checked ? 0 : state.duration) + 'ms');
+  }
+
+  function render() {
+    var theme = state.follow ? (mql.matches ? 'dark' : 'light') : state.mode;
+    phone.setAttribute('data-theme', theme);
+    cards.forEach(function (c) {
+      var on = c.dataset.mode === state.mode;
+      c.classList.toggle('selected', on);
+      c.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    followSwitch.classList.toggle('on', state.follow);
+    followSwitch.setAttribute('aria-checked', state.follow ? 'true' : 'false');
+    followSub.textContent = state.follow
+      ? '已开启：随系统深色模式自动切换浅色/深色液态玻璃'
+      : '已手动锁定为' + (state.mode === 'light' ? '浅色' : '深色') + '外观';
+  }
+
+  function selectMode(mode) {
+    state.mode = mode;
+    if (state.follow) state.follow = false;
+    render();
+  }
+
+  // 卡片：按下回弹 + 选中
+  cards.forEach(function (card) {
+    var pressTimer = null;
+    function press() { card.classList.add('pressed'); }
+    function release() { card.classList.remove('pressed'); }
+    card.addEventListener('pointerdown', function (e) {
+      if (e.button !== undefined && e.button !== 0) return;
+      press();
+      clearTimeout(pressTimer);
+    });
+    card.addEventListener('pointerup', function () { release(); });
+    card.addEventListener('pointercancel', release);
+    card.addEventListener('pointerleave', release);
+    card.addEventListener('click', function () { selectMode(card.dataset.mode); });
+    card.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectMode(card.dataset.mode); }
+    });
+    card.tabIndex = 0;
+  });
+
+  followSwitch.addEventListener('click', function () {
+    state.follow = !state.follow;
+    if (!state.follow) {
+      // 关闭跟随时锁定为当前显示的外观
+      state.mode = phone.getAttribute('data-theme');
+    }
+    render();
+  });
+  mql.addEventListener('change', function () { if (state.follow) render(); });
+
+  gestureSwitch.addEventListener('click', function () {
+    gestureSwitch.classList.toggle('on');
+    gestureSwitch.setAttribute('aria-checked', gestureSwitch.classList.contains('on') ? 'true' : 'false');
+  });
+
+  instantChk.addEventListener('change', applyDuration);
+
+  durSeg.addEventListener('click', function (e) {
+    var btn = e.target.closest('button');
+    if (!btn) return;
+    state.duration = parseInt(btn.dataset.ms, 10);
+    Array.prototype.forEach.call(durSeg.children, function (b) { b.classList.toggle('active', b === btn); });
+    instantChk.checked = false;
+    applyDuration();
+  });
+
+  applyDuration();
+  render();
+})();
+</script>
+</body>
+</html>
